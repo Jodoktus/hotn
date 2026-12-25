@@ -1,0 +1,23 @@
+[package]
+name = "hotn"
+version = "0.1.0"
+edition = "2021"
+description = "Small Vulkan 1.0 renderer with a low-resolution retro look"
+build = "build.rs"
+publish = false
+
+[dependencies]
+ash = "0.38"
+ash-window = "0.13"
+raw-window-handle = "0.6"
+glam = "0.30"
+
+[build-dependencies]
+naga = { version = "27", features = ["wgsl-in", "spv-out"] }
+
+[dev-dependencies]
+winit = "0.30"
+png = "0.18"
+
+[profile.dev]
+opt-level = 1

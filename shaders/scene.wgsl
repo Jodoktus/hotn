@@ -1,0 +1,232 @@
+// World, characters, viewmodel, particles and interface all go through this one shader.
+// The look is deliberate: vertices snap to the pixel grid and textures warp a little.
+
+struct Globals {
+    view_proj: mat4x4<f32>,
+    gun_proj: mat4x4<f32>,
+    cam: vec4<f32>,       // xyz, time
+    fog: vec4<f32>,       // rgb
+    params: vec4<f32>,    // fog start, fog end, width, height
+    virus: vec4<f32>,     // how broken the level is, wobble, texture warp, light count
+    spread: vec4<f32>,    // circle count, soft edge, settled snow
+    circles: array<vec4<f32>, 8>, // x, z, radius
+    refuge: vec4<f32>,
+    light_pos: array<vec4<f32>, 24>, // xyz, radius
+    light_col: array<vec4<f32>, 24>,
+    post: array<vec4<f32>, 4>,
+}
+
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var atlas: texture_2d_array<f32>;
+
+const LAYER_MASK: u32 = 1023u;
+const GUN: u32 = 1024u;      // drawn with the gun camera
+const UI: u32 = 2048u;       // position is in pixels
+const GLOW: u32 = 4096u;     // texture alpha times colour alpha is glow, not transparency
+const EMISSIVE: u32 = 8192u; // ignores dynamic light, shows further through fog
+const WORLD: u32 = 16384u;   // the virus can overwrite it
+const SOFT: u32 = 32768u;    // alpha is blended
+const SKY: u32 = 65536u;     // no fog
+
+struct In {
+    @location(0) pos: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) tex: u32,
+    @location(3) color: vec4<f32>,
+}
+
+struct Out {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(linear) uv_affine: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) world: vec3<f32>,
+    @location(4) @interpolate(flat) tex: u32,
+    @location(5) snow: f32,
+}
+
+// The level mesh holds the clean and the ruined city at once.
+struct LevelIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) tex: u32,
+    @location(3) color: vec4<f32>,  // light, and when it changes
+    @location(4) color2: vec4<f32>, // light after the change, open to snow (1) and falls (2)
+    @location(5) life: vec2<f32>,   // when it appears and when it breaks away
+}
+
+@vertex
+fn vs_level(v: LevelIn) -> Out {
+    let level = g.virus.x;
+    let t = smoothstep(v.color.w - 0.08, v.color.w + 0.08, level);
+    var i = In(v.pos, v.uv, v.tex, vec4<f32>(mix(v.color.rgb, v.color2.rgb, t), 1.0));
+    let falls = v.color2.w > 1.5;
+    if falls {
+        // Loose bricks drop just before they are gone. Everything else is swapped in place, and
+        // must not move, or the sky would show through.
+        let sink = clamp(1.0 - (v.life.y - level) / 0.005, 0.0, 1.0);
+        i.pos.y -= sink * sink * 2.5;
+    }
+    var o = place(i, true);
+    o.snow = v.color2.w - select(0.0, 2.0, falls);
+    if level < v.life.x || level >= v.life.y {
+        o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    }
+    return o;
+}
+
+@vertex
+fn vs(v: In) -> Out {
+    return place(v, false);
+}
+
+fn place(v: In, level: bool) -> Out {
+    var o: Out;
+    o.uv = v.uv;
+    o.uv_affine = v.uv;
+    o.color = v.color;
+    o.tex = v.tex;
+    o.world = v.pos;
+    o.snow = 0.0;
+    let res = g.params.zw;
+    if (v.tex & UI) != 0u {
+        o.clip = vec4<f32>(v.pos.xy / res * 2.0 - 1.0, 0.0, 1.0);
+        return o;
+    }
+    var p = v.pos;
+    if (v.tex & GUN) != 0u {
+        o.clip = g.gun_proj * vec4<f32>(p, 1.0);
+        o.world = g.cam.xyz;
+    } else {
+        if level && g.virus.y > 0.0 {
+            // Corrupted physics: the world tilts and leans around you like a ship. The movement is
+            // linear in the position, so faces that touch stay together, and what you stand on
+            // stays where it looks.
+            let t = g.cam.w;
+            let away = p - g.cam.xyz;
+            p.y += dot(away.xz, vec2<f32>(sin(t * 1.3), cos(t * 0.9))) * g.virus.y * 0.035;
+            p.x += away.y * sin(t * 1.1) * g.virus.y * 0.04;
+        }
+        o.clip = g.view_proj * vec4<f32>(p, 1.0);
+    }
+    // Old consoles rounded corners to whole pixels. The level does not, because its large and small
+    // faces meet without shared corners, and gaps would open between them.
+    if o.clip.w > 0.05 && !level {
+        let half = res * 0.5;
+        let snapped = floor(o.clip.xy / o.clip.w * half + 0.5) / half;
+        o.clip = vec4<f32>(snapped * o.clip.w, o.clip.zw);
+    }
+    return o;
+}
+
+fn hash3(p: vec3<f32>) -> f32 {
+    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+/// How much of a surface point the fallen snow covers. It gathers in blobs of whole texels.
+fn snow_on(p: vec3<f32>, up: f32, open: f32) -> f32 {
+    let lies = g.spread.z * clamp(open * 1.6 - 0.3, 0.0, 1.0) * smoothstep(0.35, 0.8, up);
+    let c = floor(p.xz * 12.0);
+    let grain = hash3(vec3<f32>(c, 3.0));
+    let q = c / 14.0;
+    let i = floor(q);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), q - i);
+    let blob = mix(
+        mix(hash3(vec3<f32>(i, 9.0)), hash3(vec3<f32>(i + vec2<f32>(1.0, 0.0), 9.0)), f.x),
+        mix(hash3(vec3<f32>(i + vec2<f32>(0.0, 1.0), 9.0)), hash3(vec3<f32>(i + 1.0, 9.0)), f.x), f.y);
+    return step(blob * 0.7 + grain * 0.3 + 0.04, lies * 0.92) * (0.88 + 0.12 * grain);
+}
+
+fn corruption(p: vec3<f32>) -> f32 {
+    var c = 0.0;
+    for (var k = 0; k < i32(g.spread.x); k++) {
+        let q = g.circles[k];
+        c = max(c, clamp((q.z - distance(p.xz, q.xy)) / g.spread.y, 0.0, 1.0));
+    }
+    // A place that the infection does not enter: x, z, radius, strength.
+    let r = g.refuge;
+    return c * (1.0 - r.w * clamp((r.z - distance(p.xz, r.xy)) / 6.0 + 1.0, 0.0, 1.0));
+}
+
+@fragment
+fn fs(i: Out) -> @location(0) vec4<f32> {
+    let uv = mix(i.uv, i.uv_affine, g.virus.z);
+    var texel = textureSample(atlas, samp, uv, i32(i.tex & LAYER_MASK));
+    let dx = dpdx(i.world);
+    let dy = dpdy(i.world);
+
+    if (i.tex & UI) != 0u {
+        let a = texel.a * i.color.a;
+        if a < 0.02 { discard; }
+        return vec4<f32>(texel.rgb * i.color.rgb, a);
+    }
+
+    if g.spread.z > 0.0 && i.snow > 0.0 && (i.tex & (EMISSIVE | GLOW)) == 0u {
+        let up = -normalize(cross(dx, dy) + vec3<f32>(0.0, 1e-9, 0.0)).y;
+        let s = snow_on(i.world, up, i.snow);
+        texel = vec4<f32>(mix(texel.rgb, vec3<f32>(0.62, 0.69, 0.80) * s, step(0.01, s)), texel.a);
+    }
+
+    var alpha = i.color.a;
+    var col = texel.rgb * i.color.rgb;
+    if (i.tex & GLOW) != 0u {
+        col = mix(col, texel.rgb * 1.6, clamp(texel.a * i.color.a, 0.0, 1.0));
+        alpha = 1.0;
+    } else if (i.tex & SOFT) != 0u {
+        alpha *= texel.a;
+        if alpha < 0.02 { discard; }
+    } else if texel.a < 0.5 {
+        discard;
+    }
+
+    if (i.tex & EMISSIVE) == 0u {
+        var add = vec3<f32>(0.0);
+        let n = i32(g.virus.w);
+        for (var k = 0; k < n; k++) {
+            let l = g.light_pos[k];
+            let d = distance(l.xyz, i.world);
+            let f = clamp(1.0 - d / l.w, 0.0, 1.0);
+            add += g.light_col[k].rgb * f * f;
+        }
+        col += texel.rgb * add;
+    }
+
+    // The infection: patches of the world are replaced by a chessboard, more as it spreads.
+    var ill = 0.0;
+    if (i.tex & WORLD) != 0u { ill = corruption(i.world); }
+    if ill > 0.0 {
+        let normal = normalize(cross(dx, dy) + vec3<f32>(0.0, 1e-9, 0.0));
+        let inside = i.world - normal * 0.02;
+        let cell = floor(inside * 0.5);
+        let h = hash3(cell + 71.0);
+        let tick = floor(g.cam.w * 3.0);
+        let flicker = hash3(cell + tick) * 0.05 * step(h, ill * 0.5 + 0.03);
+        if h < ill * 0.15 + flicker {
+            let sq = floor(inside * 2.0);
+            let sq_odd = abs(sq.x + sq.y + sq.z) % 2.0;
+            let lum = dot(i.color.rgb, vec3<f32>(0.3, 0.5, 0.2));
+            let scan = 0.75 + 0.25 * step(0.5, fract(inside.y * 8.0 + inside.x * 8.0 - g.cam.w));
+            // Far away the squares would only shimmer, so they fade into each other.
+            let calm = clamp((distance(i.world, g.cam.xyz) - 18.0) / 30.0, 0.0, 0.8);
+            let odd = mix(sq_odd, 0.3, calm);
+            let board = mix(vec3<f32>(0.004, 0.010, 0.008), vec3<f32>(0.26, 0.33, 0.24), odd);
+            let glow = vec3<f32>(0.02, 0.20, 0.07) * odd * scan * (0.25 + 0.75 * hash3(sq + tick));
+            col = board * (lum * 1.4 + 0.04) + glow;
+        }
+    }
+
+    if (i.tex & (GUN | SKY)) == 0u {
+        let d = distance(i.world, g.cam.xyz);
+        var f = clamp((d - g.params.x) / max(g.params.y - g.params.x, 0.01), 0.0, 1.0);
+        if (i.tex & EMISSIVE) != 0u { f *= 0.55; }
+        if (i.tex & SOFT) != 0u {
+            alpha *= 1.0 - f;
+        } else {
+            col = mix(col, g.fog.rgb, f);
+        }
+    }
+    return vec4<f32>(min(col, vec3<f32>(4.0)), alpha);
+}

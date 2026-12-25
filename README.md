@@ -1,1 +1,109 @@
 # hotn
+
+A small Vulkan 1.0 renderer in Rust with a low-resolution retro look. It was taken out of the game
+Breakpoint, and knows nothing about the game's maps, enemies or rules.
+
+The scene is drawn into a small picture, about 270 pixels high. A second pass scales it up by whole
+pixels, dithers it to 15-bit colour and adds screen effects.
+
+## Try it
+
+    cargo run --release --example cube                 # in a window, Escape closes it
+    cargo run --release --example cube -- picture.png  # one picture, without a window
+    cargo test --release                               # needs a Vulkan driver, a software one is enough
+
+Only Rust and a Vulkan driver are needed: the build compiles the shaders. On Debian and Ubuntu,
+`mesa-vulkan-drivers` includes a software driver. `--validate` on the example turns on Vulkan's validation
+layer, and the tests use it when it is installed (`vulkan-validationlayers`).
+
+## Use it
+
+In `Cargo.toml`:
+
+    hotn = { git = "https://github.com/Jodoktus/hotn" }
+
+Then:
+
+```rust
+let mut gfx = hotn::gfx::Gfx::new(Some(&window), (1280, 720), true, false)?; // size, vsync, validate
+let mut layers = hotn::font::textures(); // white and the font, which `Ui` needs first
+layers.extend(my_textures);              // yours start at layer `font::COUNT`
+gfx.set_textures(&layers)?;
+
+let mut frame = hotn::gfx::Frame::default();
+loop {
+    frame.clear();
+    // set frame.globals, fill frame.solid, frame.ui, ...
+    gfx.draw(&mut frame, false)?;
+}
+```
+
+`examples/cube.rs` is a complete program. The window has to outlive the `Gfx`. Without a window
+(`None::<&winit::window::Window>`), `draw(&mut frame, true)` returns the picture as RGBA8.
+
+| File | What it does |
+|---|---|
+| `src/gfx.rs` | `Gfx`: device, swapchain, textures, the two passes. `Frame`, `Globals`, `Vertex`, `LevelVertex` |
+| `src/mesh.rs` | Builds triangles: `Builder` (boxes, turned shapes), `sprite`, `beam`, and `Ui` (rectangles, text) |
+| `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
+| `shaders/scene.wgsl` | Everything in the scene and the interface |
+| `shaders/post.wgsl` | Scaling, dithering and screen effects |
+
+## Conventions
+
+- Right-handed, Y up. Triangles are counter-clockwise from the front.
+- Vulkan's Y points down, so flip the projection: `Mat4::from_scale(vec3(1.0, -1.0, 1.0)) * Mat4::perspective_rh(..)`.
+- Textures are 128x128 RGBA8 sRGB, row 0 at the top, with nearest sampling, repeating.
+- Vertex colours are linear multipliers on the texel and may go above 1. The renderer clamps at 4.
+- Interface positions are pixels of the small picture. `Gfx::small_size` gives its size.
+- A frame holds up to 400,000 vertices besides the level mesh. What does not fit is left out, the interface last.
+
+### Vertex lists of a `Frame`
+
+| List | Drawn as |
+|---|---|
+| `level` | Parts (first index, count) of the mesh given to `Gfx::set_static` |
+| `solid`, `gun` | Opaque. Texels with alpha under 0.5 are cut out |
+| `add`, `gun_add` | Added to the picture |
+| `blend` | Alpha blended |
+| `ui` | Interface, in front of everything |
+
+The gun lists are for things held close to the camera. They get their own slice of depth, so they never
+poke into walls. Their vertices need the `GUN` flag to use `gun_proj`.
+
+### Flags
+
+`Vertex::tex` is a texture layer plus any of these flags:
+
+| Flag | Meaning |
+|---|---|
+| `GUN` | Uses `gun_proj` instead of `view_proj` |
+| `UI` | Position is in pixels. `Ui` sets it for you |
+| `GLOW` | Texture alpha is glow, not transparency |
+| `EMISSIVE` | Ignores lights, and shows further through fog |
+| `WORLD` | The infection can overwrite it |
+| `SOFT` | Alpha is blended. Use it in `add` and `blend` |
+| `SKY` | No fog |
+
+### `Globals`
+
+| Field | Values |
+|---|---|
+| `view_proj`, `gun_proj` | Camera matrices |
+| `cam` | Camera x, y, z, then time in seconds |
+| `fog` | Colour, also used as the background |
+| `params` | Fog start and end. `draw` fills in the rest |
+| `virus` | Level of ruin, wobble, texture warp, **number of lights** |
+| `spread` | Number of circles, their soft edge, settled snow (0 to 1) |
+| `circles` | Infected areas: x, z, radius |
+| `refuge` | An area the infection stays out of: x, z, radius, strength |
+| `light_pos`, `light_col` | Up to 24 lights: x, y, z, radius, and colour |
+| `post[0]` | Colour split, scanlines, tearing, block size |
+| `post[1]` | Noise, roll, red edges, fade to black |
+| `post[2]` | Tint colour and amount |
+| `post[3]` | Only the second value is yours: brightness |
+
+`virus`, `spread`, `circles` and `refuge` drive Breakpoint's "infection", which turns parts of the world into a
+chessboard. Everything about it is off by default. The names are kept so that the game's code still fits.
+A `LevelVertex` has a life: it is drawn from one level of ruin up to another, so one mesh can hold a place
+both whole and ruined. For a plain mesh, use a life of `[0.0, 9.0]` and a `turn` of `9.0`.
