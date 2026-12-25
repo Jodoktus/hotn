@@ -11,6 +11,7 @@ highlights and bloom, a sun can cast shadows, and one flat surface can reflect t
 
     cargo run --release --example cube                 # in a window, Escape closes it
     cargo run --release --example cube -- picture.png  # one picture, without a window
+    cargo run --release --example gallery -- pictures  # six scenes as pictures, in that folder
     cargo run --release --example bench               # milliseconds per frame, without a window
     cargo test --release                               # needs a Vulkan driver, a software one is enough
 
