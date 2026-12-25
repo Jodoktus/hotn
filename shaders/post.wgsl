@@ -42,8 +42,15 @@ fn fetch(p: vec2<f32>) -> vec3<f32> {
 }
 
 fn bayer(p: vec2<u32>) -> f32 {
-    var m = array<u32, 16>(0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
-    return (f32(m[(p.y & 3u) * 4u + (p.x & 3u)]) + 0.5) / 16.0;
+    // Four bits for each place in the 4x4 pattern, row by row.
+    var rows = 0x6E4Cu;
+    switch p.y & 3u {
+        case 0u: { rows = 0xA280u; }
+        case 2u: { rows = 0x91B3u; }
+        case 3u: { rows = 0x5D7Fu; }
+        default: {}
+    }
+    return (f32((rows >> ((p.x & 3u) * 4u)) & 15u) + 0.5) / 16.0;
 }
 
 @fragment
@@ -88,7 +95,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     c = mix(c, g.post[2].rgb * lum * 2.0, g.post[2].w);
 
     var s = pow(max(c * g.post[3].y, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
-    s += (hash(px + fract(t) * 91.0) - 0.5) * g.post[1].x * 0.5;
+    if g.post[1].x > 0.0 { s += (hash(px + fract(t) * 91.0) - 0.5) * g.post[1].x * 0.5; }
     s = floor(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)) * 31.0 + bayer(vec2<u32>(px))) / 31.0;
 
     let scan = g.post[0].y;

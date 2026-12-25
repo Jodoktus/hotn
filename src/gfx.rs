@@ -1,8 +1,9 @@
 //! Vulkan 1.0 renderer. The scene is drawn into a small picture, which a second pass scales up.
 //! Without a window it renders off screen, which is what screenshots and tests use.
 
+use crate::cull::{footprint, Chunks, Rect, View};
 use ash::{khr, vk, Device, Entry, Instance};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::ffi::{c_char, CStr};
 
@@ -36,9 +37,9 @@ pub struct Vertex {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct LevelVertex {
-    pos: [f32; 3],
+    pub(crate) pos: [f32; 3],
     uv: [f32; 2],
-    tex: u32,
+    pub(crate) tex: u32,
     /// Light, and when it changes. Half precision, like the two below.
     color: [u16; 4],
     /// Light after the change, then 1 if snow can settle here, plus 2 if it falls when it goes.
@@ -51,6 +52,15 @@ impl LevelVertex {
     pub fn new(pos: [f32; 3], uv: [f32; 2], tex: u32, color: [f32; 3], color2: [f32; 3], turn: f32, life: [f32; 2], extra: f32) -> LevelVertex {
         let ([r, g, b], [r2, g2, b2]) = (color, color2);
         LevelVertex { pos, uv, tex, color: [r, g, b, turn].map(half), color2: [r2, g2, b2, extra].map(half), life: life.map(half) }
+    }
+
+    /// Its life, exactly as the shader sees it.
+    pub(crate) fn life(&self) -> (f32, f32) {
+        (unhalf(self.life[0]), unhalf(self.life[1]))
+    }
+
+    pub(crate) fn falls(&self) -> bool {
+        unhalf(self.color2[3]) > 1.5
     }
 }
 
@@ -65,6 +75,12 @@ fn half(v: f32) -> u16 {
         31.. => sign | 0x7BFF,
         _ => sign | (exp as u16) << 10 | (rounded >> 13 & 0x3FF) as u16,
     }
+}
+
+/// Undoes `half`.
+fn unhalf(h: u16) -> f32 {
+    let (sign, rest) = ((h as u32 & 0x8000) << 16, h as u32 & 0x7FFF);
+    f32::from_bits(sign | if rest == 0 { 0 } else { (rest << 13) + (112 << 23) })
 }
 
 #[repr(C)]
@@ -269,6 +285,9 @@ pub struct Gfx {
     atlas: Option<Image>,
     static_vb: Option<Buffer>,
     static_ib: Option<Buffer>,
+    chunks: Chunks,
+    /// For each texture layer, whether it has no holes.
+    solid_layers: Vec<bool>,
     want: (u32, u32),
     vsync: bool,
     dirty: bool,
@@ -292,6 +311,8 @@ mod pipe {
     pub const MIRROR_LEVEL: usize = 9;
     pub const SHADOW_SOLID: usize = 10;
     pub const SHADOW_LEVEL: usize = 11;
+    /// Without holes, so there is no need to look at the texture.
+    pub const SHADOW_OPAQUE: usize = 12;
 }
 
 impl Gfx {
@@ -472,7 +493,7 @@ impl Gfx {
                 _entry: entry, instance, phys, mem_props, dev, queue, pool, out_format, out_linear, depth_format,
                 scene_pass, post_pass, shadow_pass, shadow: None, shadow_fb: vk::Framebuffer::null(), set_layout, pipe_layout, desc_pool, sampler, pipes,
                 frames: vec![], frame_ix: 0, sized: Sized::default(), atlas: None,
-                static_vb: None, static_ib: None,
+                static_vb: None, static_ib: None, chunks: Chunks::default(), solid_layers: vec![],
                 want: size, vsync, dirty: false, gpu_name,
             };
             gfx.make_frames()?;
@@ -511,17 +532,27 @@ impl Gfx {
         self.dev.allocate_memory(&info, None).map_err(err("graphics memory"))
     }
 
+    /// A buffer for the graphics card to fill and us to read. Without a cache, reading is very slow.
+    unsafe fn read_buffer(&self, size: usize) -> R<Buffer> {
+        let base = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let usage = vk::BufferUsageFlags::TRANSFER_DST;
+        self.buffer_in(size, usage, base | vk::MemoryPropertyFlags::HOST_CACHED).or_else(|_| self.buffer_in(size, usage, base))
+    }
+
     unsafe fn buffer(&self, size: usize, usage: vk::BufferUsageFlags, host: bool) -> R<Buffer> {
-        let info = vk::BufferCreateInfo::default().size(size.max(16) as u64).usage(usage);
-        let buf = self.dev.create_buffer(&info, None).map_err(err("buffer"))?;
-        let flags = if host {
+        self.buffer_in(size, usage, if host {
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
         } else {
             vk::MemoryPropertyFlags::DEVICE_LOCAL
-        };
-        let mem = self.alloc(self.dev.get_buffer_memory_requirements(buf), flags)?;
+        })
+    }
+
+    unsafe fn buffer_in(&self, size: usize, usage: vk::BufferUsageFlags, flags: vk::MemoryPropertyFlags) -> R<Buffer> {
+        let info = vk::BufferCreateInfo::default().size(size.max(16) as u64).usage(usage);
+        let buf = self.dev.create_buffer(&info, None).map_err(err("buffer"))?;
+        let mem = self.alloc(self.dev.get_buffer_memory_requirements(buf), flags).inspect_err(|_| self.dev.destroy_buffer(buf, None))?;
         self.dev.bind_buffer_memory(buf, mem, 0).map_err(err("buffer memory"))?;
-        let map = if host {
+        let map = if flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE) {
             self.dev.map_memory(mem, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(err("map"))? as *mut u8
         } else {
             std::ptr::null_mut()
@@ -807,6 +838,9 @@ impl Gfx {
             if let Some(old) = self.atlas.replace(img) {
                 self.free_image(old);
             }
+            // The shader cuts away what has less than half the alpha. Smaller mips are averages, so they follow.
+            self.solid_layers = layers.iter().map(|l| l.chunks_exact(4).all(|p| p[3] >= 128)).collect();
+            self.chunks.set_layers(&self.solid_layers);
             Ok(())
         }
     }
@@ -834,6 +868,8 @@ impl Gfx {
             for b in [self.static_vb.take(), self.static_ib.take()].into_iter().flatten() {
                 self.free_buffer(b);
             }
+            self.chunks = Chunks::new(vertices, indices);
+            self.chunks.set_layers(&self.solid_layers);
             if indices.is_empty() || vertices.is_empty() {
                 return Ok(());
             }
@@ -904,38 +940,72 @@ impl Gfx {
                 FAR,
             ];
             let area = |e| vk::Rect2D { offset: vk::Offset2D::default(), extent: e };
-            let view = |e: vk::Extent2D, near, far| vk::Viewport {
+            let port = |e: vk::Extent2D, near, far| vk::Viewport {
                 x: 0.0, y: 0.0, width: e.width as f32, height: e.height as f32, min_depth: near, max_depth: far,
             };
             let begin = |pass, fb, e: vk::Extent2D, clears: &[vk::ClearValue], near| {
                 d.cmd_begin_render_pass(cmd, &vk::RenderPassBeginInfo::default().render_pass(pass)
                     .framebuffer(fb).render_area(area(e)).clear_values(clears), vk::SubpassContents::INLINE);
                 d.cmd_set_scissor(cmd, 0, &[area(e)]);
-                d.cmd_set_viewport(cmd, 0, &[view(e, near, 1.0)]);
+                d.cmd_set_viewport(cmd, 0, &[port(e, near, 1.0)]);
             };
             let bind = |p: usize| d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipes[p]);
             let draw = |r: (u32, u32)| if r.1 > 0 { d.cmd_draw(cmd, r.1, 1, r.0, 0) };
-            let draw_level = |p: usize, lists: &[&[(u32, u32)]]| {
-                if let (Some(vb), Some(ib)) = (&self.static_vb, &self.static_ib) {
+            let draw_level = |p: usize, parts: &[(u32, u32)]| {
+                if let (Some(vb), Some(ib), false) = (&self.static_vb, &self.static_ib, parts.is_empty()) {
                     bind(p);
                     d.cmd_bind_vertex_buffers(cmd, 0, &[vb.buf], &[0]);
                     d.cmd_bind_index_buffer(cmd, ib.buf, 0, vk::IndexType::UINT32);
-                    for (start, count) in lists.iter().copied().flatten() {
+                    for (start, count) in parts {
                         d.cmd_draw_indexed(cmd, *count, 1, *start, 0, 0);
                     }
                 }
                 d.cmd_bind_vertex_buffers(cmd, 0, &[f.vertices.buf], &[0]);
             };
-            if frame.globals.sun[3] > 0.0 {
-                begin(self.shadow_pass, self.shadow_fb, vk::Extent2D { width: SHADOW_SIZE, height: SHADOW_SIZE }, &[FAR], 0.0);
-                draw_level(pipe::SHADOW_LEVEL, &[&frame.level, &frame.level_unseen]);
-                bind(pipe::SHADOW_SOLID);
-                draw(solid);
+            let g = &frame.globals;
+            let (ruin, wobbles) = (g.virus[0], g.virus[1] > 0.0);
+            let whole: [&[_]; 2] = [&frame.level, &frame.level_unseen];
+            let view = View::new(g.view_proj, ruin).wobbling(wobbles);
+            // Drawing is limited to the pixels that something will look at.
+            let limit = |r: Rect, e: vk::Extent2D| {
+                let size = Vec2::new(e.width as f32, e.height as f32);
+                let (from, to) = (((r.min * 0.5 + 0.5) * size).floor(), ((r.max * 0.5 + 0.5) * size).ceil().min(size));
+                d.cmd_set_scissor(cmd, 0, &[vk::Rect2D {
+                    offset: vk::Offset2D { x: from.x as i32, y: from.y as i32 },
+                    extent: vk::Extent2D { width: (to.x - from.x) as u32, height: (to.y - from.y) as u32 },
+                }]);
+            };
+            // Corners snap to whole pixels, so allow for a few.
+            let slack = Vec2::new(6.0 / s.small.width as f32, 6.0 / s.small.height as f32);
+            let shiny = match mirror {
+                None => None,
+                Some(_) if wobbles => Some(Rect::WHOLE),
+                Some(_) => self.chunks.shiny(&whole[..1], &[&frame.solid, &frame.blend, &frame.add], &view, g.view_proj).and_then(|r| r.grown(slack)),
+            };
+            if g.sun[3] > 0.0 {
+                let e = vk::Extent2D { width: SHADOW_SIZE, height: SHADOW_SIZE };
+                begin(self.shadow_pass, self.shadow_fb, e, &[FAR], 0.0);
+                let cameras = [g.view_proj, g.mirror_proj];
+                let seen = if wobbles { Some(Rect::WHOLE) } else { footprint(g.sun_proj, &cameras[..1 + shiny.is_some() as usize]) };
+                // Lookups reach a few texels to the side.
+                if let Some(r) = seen.and_then(|r| r.grown(Vec2::splat(32.0 / SHADOW_SIZE as f32))) {
+                    limit(r, e);
+                    let view = View::new(g.sun_proj, ruin).within(g.sun_proj, r);
+                    draw_level(pipe::SHADOW_OPAQUE, &self.chunks.visible(&whole, &view, Some(true)));
+                    draw_level(pipe::SHADOW_LEVEL, &self.chunks.visible(&whole, &view, Some(false)));
+                    bind(pipe::SHADOW_SOLID);
+                    draw(solid);
+                }
                 d.cmd_end_render_pass(cmd);
             }
-            if mirror.is_some() {
+            if let Some(r) = shiny {
                 begin(self.scene_pass, s.mirror_fb, s.small, &clears, 0.1);
-                draw_level(pipe::MIRROR_LEVEL, &[&frame.level, &frame.level_unseen]);
+                limit(r, s.small);
+                let mut view = View::new(g.mirror_proj, ruin).wobbling(wobbles).in_front_of(g.mirror);
+                if !wobbles {
+                    view = view.within(g.mirror_proj, r);
+                }
+                draw_level(pipe::MIRROR_LEVEL, &self.chunks.visible(&whole, &view, None));
                 bind(pipe::MIRROR_SOLID);
                 draw(solid);
                 bind(pipe::MIRROR_BLEND);
@@ -946,7 +1016,7 @@ impl Gfx {
             }
 
             begin(self.scene_pass, s.scene_fb, s.small, &clears, 0.1);
-            draw_level(pipe::LEVEL, &[&frame.level]);
+            draw_level(pipe::LEVEL, &self.chunks.visible(&whole[..1], &view, None));
             bind(pipe::SOLID);
             draw(solid);
             bind(pipe::BLEND);
@@ -954,7 +1024,7 @@ impl Gfx {
             bind(pipe::ADD);
             draw(add);
             // The gun lives in its own slice of the depth range, so it never pokes into walls.
-            d.cmd_set_viewport(cmd, 0, &[view(s.small, 0.0, 0.1)]);
+            d.cmd_set_viewport(cmd, 0, &[port(s.small, 0.0, 0.1)]);
             bind(pipe::SOLID);
             draw(gun);
             bind(pipe::ADD);
@@ -971,7 +1041,7 @@ impl Gfx {
             let (w, h) = (s.extent.width, s.extent.height);
             let bytes = (w * h * 4) as usize;
             let read = if capture && self.window.is_none() {
-                let b = self.buffer(bytes, vk::BufferUsageFlags::TRANSFER_DST, true)?;
+                let b = self.read_buffer(bytes)?;
                 let region = vk::BufferImageCopy {
                     image_subresource: vk::ImageSubresourceLayers {
                         aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1,
@@ -1142,9 +1212,9 @@ unsafe fn make_pipelines(
     let post_mod = module(include_bytes!(concat!(env!("OUT_DIR"), "/post.spv")))?;
 
     let mut out = vec![];
-    for kind in 0..=pipe::SHADOW_LEVEL {
+    for kind in 0..=pipe::SHADOW_OPAQUE {
         let is_post = kind == pipe::POST;
-        let is_level = matches!(kind, pipe::LEVEL | pipe::MIRROR_LEVEL | pipe::SHADOW_LEVEL);
+        let is_level = matches!(kind, pipe::LEVEL | pipe::MIRROR_LEVEL | pipe::SHADOW_LEVEL | pipe::SHADOW_OPAQUE);
         let is_solid = matches!(kind, pipe::SOLID | pipe::MIRROR_SOLID | pipe::SHADOW_SOLID) || is_level;
         let is_mirror = matches!(kind, pipe::MIRROR_SOLID..=pipe::MIRROR_LEVEL);
         let is_shadow = kind >= pipe::SHADOW_SOLID;
@@ -1152,13 +1222,14 @@ unsafe fn make_pipelines(
         let (vs, fs) = match kind {
             pipe::LEVEL => (c"vs_level", c"fs"),
             pipe::MIRROR_LEVEL => (c"vs_level_mirror", c"fs_mirror"),
-            pipe::SHADOW_LEVEL => (c"vs_level_shadow", c"fs_shadow"),
+            pipe::SHADOW_LEVEL | pipe::SHADOW_OPAQUE => (c"vs_level_shadow", c"fs_shadow"),
             pipe::SHADOW_SOLID => (c"vs_shadow", c"fs_shadow"),
             _ if is_mirror => (c"vs_mirror", c"fs_mirror"),
             _ => (c"vs", c"fs"),
         };
         let stage = |s, n: &'static CStr| vk::PipelineShaderStageCreateInfo::default().stage(s).module(m).name(n);
         let stages = [stage(vk::ShaderStageFlags::VERTEX, vs), stage(vk::ShaderStageFlags::FRAGMENT, fs)];
+        let stages = if kind == pipe::SHADOW_OPAQUE { &stages[..1] } else { &stages };
         let binds = [vk::VertexInputBindingDescription {
             binding: 0, stride: if is_level { size_of::<LevelVertex>() } else { size_of::<Vertex>() } as u32, input_rate: vk::VertexInputRate::VERTEX,
         }];
@@ -1205,7 +1276,7 @@ unsafe fn make_pipelines(
         let dyns = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
         let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyns);
         let info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages).vertex_input_state(&input).input_assembly_state(&asm).viewport_state(&vp)
+            .stages(stages).vertex_input_state(&input).input_assembly_state(&asm).viewport_state(&vp)
             .rasterization_state(&raster).multisample_state(&ms).depth_stencil_state(&depth).color_blend_state(&blend)
             .dynamic_state(&dynamic).layout(layout).render_pass(if is_post { post } else if is_shadow { shadow } else { scene });
         out.push(dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None).map_err(|(_, e)| format!("pipeline {kind}: {e}"))?[0]);
@@ -1217,12 +1288,13 @@ unsafe fn make_pipelines(
 
 #[cfg(test)]
 mod tests {
-    use super::half;
+    use super::{half, unhalf};
 
     #[test]
     fn half_numbers() {
         for (v, h) in [(0.0, 0), (1.0, 0x3C00), (-2.0, 0xC000), (0.5, 0x3800), (9.0, 0x4880), (3.6, 0x4333), (1e9, 0x7BFF)] {
             assert_eq!(half(v), h, "{v}");
+            assert_eq!(half(unhalf(h)), h, "{v}");
         }
     }
 }

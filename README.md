@@ -11,6 +11,7 @@ reflect the scene.
 
     cargo run --release --example cube                 # in a window, Escape closes it
     cargo run --release --example cube -- picture.png  # one picture, without a window
+    cargo run --release --example bench               # milliseconds per frame, without a window
     cargo test --release                               # needs a Vulkan driver, a software one is enough
 
 Only Rust and a Vulkan driver are needed: the build compiles the shaders. On Debian and Ubuntu,
@@ -45,6 +46,7 @@ loop {
 | File | What it does |
 |---|---|
 | `src/gfx.rs` | `Gfx`: device, swapchain, textures, the passes. `Frame`, `Globals`, `Vertex`, `LevelVertex` |
+| `src/cull.rs` | Finds the parts of the level that a picture can show |
 | `src/mesh.rs` | Builds triangles: `Builder` (boxes, turned shapes), `sprite`, `beam`, and `Ui` (rectangles, text) |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
 | `shaders/scene.wgsl` | Everything in the scene and the interface |
@@ -108,7 +110,18 @@ frame.globals.set_mirror(vec3(0.0, 0.0, 0.0), Vec3::Y, 0.6);
 - The gun and the interface do not show in the mirror.
 - If you leave parts of the level out because the camera does not see them, list them in `level_unseen`, or
   their shadows and reflections go missing.
-- The mirror draws the scene a second time, and the sun draws `level` and `solid` once more.
+- The mirror draws the scene a second time, and the sun draws `level` and `solid` once more. Both keep to what
+  can be seen: without a mirror in view, the mirror costs next to nothing.
+
+### Speed
+
+- The level mesh is tested in chunks of 64 triangles, in the order of its indices, and only chunks in view are
+  drawn. You can put the whole level in `Frame::level`. Keep triangles that are near each other together in the
+  index list, or the chunks get too big to leave out.
+- While the level wobbles (`virus[1]`), all of it is drawn.
+- The other lists are drawn as they are, so leave out what is far out of view yourself.
+- Textures without transparent texels make shadows cheaper.
+- A smaller radius in `set_sun` draws less.
 
 ### `Globals`
 

@@ -199,11 +199,12 @@ fn corruption(p: vec3<f32>) -> f32 {
 fn shadow(p: vec3<f32>, n: vec3<f32>) -> f32 {
     // Faces turned away from the sun are already dark.
     let faces = smoothstep(0.0, 0.2, dot(n, g.sun.xyz));
+    if faces <= 0.0 { return 0.0; }
     // Looking a little above the surface keeps it from shading itself.
     let c = g.sun_proj * vec4<f32>(p + n * g.shine.y * 2.0, 1.0);
     let size = vec2<f32>(textureDimensions(shadow_map));
     let at = (c.xy * 0.5 + 0.5) * size;
-    if faces <= 0.0 || c.z >= 1.0 || any(at < vec2<f32>(1.0)) || any(at >= size - 1.0) { return 0.0; }
+    if c.z >= 1.0 || any(at < vec2<f32>(1.0)) || any(at >= size - 1.0) { return 0.0; }
     var blocked = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
