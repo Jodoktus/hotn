@@ -14,11 +14,18 @@ struct Globals {
     light_pos: array<vec4<f32>, 24>, // xyz, radius
     light_col: array<vec4<f32>, 24>,
     post: array<vec4<f32>, 4>,
+    sun_proj: mat4x4<f32>,    // world to shadow map
+    sun: vec4<f32>,           // direction towards the sun, how dark its shadows are
+    mirror_proj: mat4x4<f32>, // view_proj of the mirrored world
+    mirror: vec4<f32>,        // plane: normal, offset
+    shine: vec4<f32>,         // how much the mirror shows, shadow map texel in metres
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var atlas: texture_2d_array<f32>;
+@group(0) @binding(4) var shadow_map: texture_depth_2d;
+@group(0) @binding(5) var mirrored: texture_2d<f32>;
 
 const LAYER_MASK: u32 = 1023u;
 const GUN: u32 = 1024u;      // drawn with the gun camera
@@ -28,6 +35,7 @@ const EMISSIVE: u32 = 8192u; // ignores dynamic light, shows further through fog
 const WORLD: u32 = 16384u;   // the virus can overwrite it
 const SOFT: u32 = 32768u;    // alpha is blended
 const SKY: u32 = 65536u;     // no fog
+const MIRROR: u32 = 131072u; // reflects where it lies on the mirror plane
 
 struct In {
     @location(0) pos: vec3<f32>,
@@ -58,6 +66,24 @@ struct LevelIn {
 
 @vertex
 fn vs_level(v: LevelIn) -> Out {
+    return place_level(v, g.view_proj);
+}
+
+@vertex
+fn vs_level_mirror(v: LevelIn) -> Out {
+    return place_level(v, g.mirror_proj);
+}
+
+@vertex
+fn vs_level_shadow(v: LevelIn) -> Out {
+    return to_sun(place_level(v, g.view_proj), gone(v));
+}
+
+fn gone(v: LevelIn) -> bool {
+    return g.virus.x < v.life.x || g.virus.x >= v.life.y;
+}
+
+fn place_level(v: LevelIn, proj: mat4x4<f32>) -> Out {
     let level = g.virus.x;
     let t = smoothstep(v.color.w - 0.08, v.color.w + 0.08, level);
     var i = In(v.pos, v.uv, v.tex, vec4<f32>(mix(v.color.rgb, v.color2.rgb, t), 1.0));
@@ -68,9 +94,9 @@ fn vs_level(v: LevelIn) -> Out {
         let sink = clamp(1.0 - (v.life.y - level) / 0.005, 0.0, 1.0);
         i.pos.y -= sink * sink * 2.5;
     }
-    var o = place(i, true);
+    var o = place(i, true, proj);
     o.snow = v.color2.w - select(0.0, 2.0, falls);
-    if level < v.life.x || level >= v.life.y {
+    if gone(v) {
         o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
     }
     return o;
@@ -78,10 +104,28 @@ fn vs_level(v: LevelIn) -> Out {
 
 @vertex
 fn vs(v: In) -> Out {
-    return place(v, false);
+    return place(v, false, g.view_proj);
 }
 
-fn place(v: In, level: bool) -> Out {
+@vertex
+fn vs_mirror(v: In) -> Out {
+    return place(v, false, g.mirror_proj);
+}
+
+@vertex
+fn vs_shadow(v: In) -> Out {
+    return to_sun(place(v, false, g.view_proj), false);
+}
+
+/// Moves a corner to where the sun sees it. The wobble is left out, here and when the shadow is looked up.
+fn to_sun(v: Out, hidden: bool) -> Out {
+    var o = v;
+    o.clip = g.sun_proj * vec4<f32>(v.world, 1.0);
+    if hidden || (v.tex & SKY) != 0u { o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0); }
+    return o;
+}
+
+fn place(v: In, level: bool, proj: mat4x4<f32>) -> Out {
     var o: Out;
     o.uv = v.uv;
     o.uv_affine = v.uv;
@@ -108,7 +152,7 @@ fn place(v: In, level: bool) -> Out {
             p.y += dot(away.xz, vec2<f32>(sin(t * 1.3), cos(t * 0.9))) * g.virus.y * 0.035;
             p.x += away.y * sin(t * 1.1) * g.virus.y * 0.04;
         }
-        o.clip = g.view_proj * vec4<f32>(p, 1.0);
+        o.clip = proj * vec4<f32>(p, 1.0);
     }
     // Old consoles rounded corners to whole pixels. The level does not, because its large and small
     // faces meet without shared corners, and gaps would open between them.
@@ -151,11 +195,60 @@ fn corruption(p: vec3<f32>) -> f32 {
     return c * (1.0 - r.w * clamp((r.z - distance(p.xz, r.xy)) / 6.0 + 1.0, 0.0, 1.0));
 }
 
+/// How much of the sun is blocked at a point, 0 to 1. `n` points away from the surface.
+fn shadow(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    // Faces turned away from the sun are already dark.
+    let faces = smoothstep(0.0, 0.2, dot(n, g.sun.xyz));
+    // Looking a little above the surface keeps it from shading itself.
+    let c = g.sun_proj * vec4<f32>(p + n * g.shine.y * 2.0, 1.0);
+    let size = vec2<f32>(textureDimensions(shadow_map));
+    let at = (c.xy * 0.5 + 0.5) * size;
+    if faces <= 0.0 || c.z >= 1.0 || any(at < vec2<f32>(1.0)) || any(at >= size - 1.0) { return 0.0; }
+    var blocked = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            blocked += select(0.0, 1.0, textureLoad(shadow_map, vec2<i32>(at) + vec2<i32>(x, y), 0) < c.z);
+        }
+    }
+    return blocked / 9.0 * faces;
+}
+
+@fragment
+fn fs_shadow(i: Out) {
+    let texel = textureSample(atlas, samp, i.uv, i32(i.tex & LAYER_MASK));
+    if texel.a < 0.5 && (i.tex & GLOW) == 0u { discard; }
+}
+
 @fragment
 fn fs(i: Out) -> @location(0) vec4<f32> {
-    let uv = mix(i.uv, i.uv_affine, g.virus.z);
+    var c = shade(i, g.cam.xyz, 1.0);
+    if (i.tex & MIRROR) != 0u && g.shine.x > 0.0 && abs(dot(g.mirror.xyz, i.world) + g.mirror.w) < 0.03 {
+        // The mirrored world was drawn from the same camera, so its picture lines up with this one.
+        let seen = textureLoad(mirrored, vec2<i32>(i.clip.xy), 0).rgb;
+        let slant = 1.0 - abs(dot(normalize(g.cam.xyz - i.world), g.mirror.xyz));
+        c = vec4<f32>(mix(c.rgb, seen, clamp(g.shine.x * (0.4 + 0.6 * slant * slant), 0.0, 1.0)), c.a);
+    }
+    return c;
+}
+
+@fragment
+fn fs_mirror(i: Out) -> @location(0) vec4<f32> {
+    // Light travels by way of the mirror, so distances count from the camera's own reflection.
+    let above = dot(g.mirror.xyz, g.cam.xyz) + g.mirror.w;
+    let c = shade(i, g.cam.xyz - 2.0 * above * g.mirror.xyz, -1.0);
+    // Only what is in front of the mirror shows in it.
+    if (i.tex & SKY) == 0u && dot(g.mirror.xyz, i.world) + g.mirror.w < 0.01 { discard; }
+    return c;
+}
+
+/// Colour of a point seen from `eye`. `side` is -1 in the mirrored picture, where left and right are swapped.
+fn shade(i: Out, eye: vec3<f32>, side: f32) -> vec4<f32> {
+    // The warped position can be nonsense on faces that run far out of the picture, so without warp
+    // it must not be touched at all.
+    var uv = i.uv;
+    if g.virus.z > 0.0 { uv = mix(i.uv, i.uv_affine, g.virus.z); }
     var texel = textureSample(atlas, samp, uv, i32(i.tex & LAYER_MASK));
-    let dx = dpdx(i.world);
+    let dx = dpdx(i.world) * side;
     let dy = dpdy(i.world);
 
     if (i.tex & UI) != 0u {
@@ -180,6 +273,11 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         if alpha < 0.02 { discard; }
     } else if texel.a < 0.5 {
         discard;
+    }
+
+    if g.sun.w > 0.0 && (i.tex & (EMISSIVE | GUN | SKY)) == 0u {
+        let n = -normalize(cross(dx, dy) + vec3<f32>(0.0, 1e-9, 0.0));
+        col *= 1.0 - g.sun.w * shadow(i.world, n);
     }
 
     if (i.tex & EMISSIVE) == 0u {
@@ -210,7 +308,7 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
             let lum = dot(i.color.rgb, vec3<f32>(0.3, 0.5, 0.2));
             let scan = 0.75 + 0.25 * step(0.5, fract(inside.y * 8.0 + inside.x * 8.0 - g.cam.w));
             // Far away the squares would only shimmer, so they fade into each other.
-            let calm = clamp((distance(i.world, g.cam.xyz) - 18.0) / 30.0, 0.0, 0.8);
+            let calm = clamp((distance(i.world, eye) - 18.0) / 30.0, 0.0, 0.8);
             let odd = mix(sq_odd, 0.3, calm);
             let board = mix(vec3<f32>(0.004, 0.010, 0.008), vec3<f32>(0.26, 0.33, 0.24), odd);
             let glow = vec3<f32>(0.02, 0.20, 0.07) * odd * scan * (0.25 + 0.75 * hash3(sq + tick));
@@ -219,7 +317,7 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
     }
 
     if (i.tex & (GUN | SKY)) == 0u {
-        let d = distance(i.world, g.cam.xyz);
+        let d = distance(i.world, eye);
         var f = clamp((d - g.params.x) / max(g.params.y - g.params.x, 0.01), 0.0, 1.0);
         if (i.tex & EMISSIVE) != 0u { f *= 0.55; }
         if (i.tex & SOFT) != 0u {

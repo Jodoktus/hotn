@@ -2,7 +2,7 @@
 //! Without a window it renders off screen, which is what screenshots and tests use.
 
 use ash::{khr, vk, Device, Entry, Instance};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::ffi::{c_char, CStr};
 
@@ -10,6 +10,8 @@ pub const TEX_SIZE: usize = 128;
 pub const MAX_LIGHTS: usize = 24;
 const FRAMES: usize = 2;
 const MAX_DYNAMIC: usize = 400_000;
+/// Width and height of the shadow map.
+const SHADOW_SIZE: u32 = 2048;
 
 pub const GUN: u32 = 1024;
 pub const UI: u32 = 2048;
@@ -18,6 +20,8 @@ pub const EMISSIVE: u32 = 8192;
 pub const WORLD: u32 = 16384;
 pub const SOFT: u32 = 32768;
 pub const SKY: u32 = 65536;
+/// Reflects where it lies on the plane given to [`Globals::set_mirror`].
+pub const MIRROR: u32 = 131072;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +84,54 @@ pub struct Globals {
     pub light_pos: [[f32; 4]; MAX_LIGHTS],
     pub light_col: [[f32; 4]; MAX_LIGHTS],
     pub post: [[f32; 4]; 4],
+    /// World to shadow map. `set_sun` fills in this and `sun`.
+    pub sun_proj: Mat4,
+    /// Direction towards the sun, and how dark its shadows are.
+    pub sun: [f32; 4],
+    /// `Gfx::draw` fills this in.
+    pub mirror_proj: Mat4,
+    /// The mirror plane, as normal and offset. `set_mirror` fills it in.
+    pub mirror: [f32; 4],
+    /// How much the mirror shows, and the size of a shadow map texel in metres.
+    pub shine: [f32; 4],
+}
+
+impl Globals {
+    /// Lets a sun cast shadows within `radius` metres of `center`. `dir` points towards the sun, and
+    /// should match the light that the vertex colours were made with. `dark` is 0 for no shadows
+    /// and 1 for black ones. A smaller radius gives finer shadows.
+    pub fn set_sun(&mut self, dir: Vec3, center: Vec3, radius: f32, dark: f32) {
+        let dir = dir.normalize();
+        let up = if dir.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
+        let view = Mat4::look_to_rh(Vec3::ZERO, -dir, up);
+        // Moving in whole texels keeps the edges from crawling when the centre follows a camera.
+        let texel = 2.0 * radius / SHADOW_SIZE as f32;
+        let c = view.transform_point3(center);
+        let (x, y) = ((c.x / texel).round() * texel, (c.y / texel).round() * texel);
+        let deep = radius * 3.0;
+        self.sun_proj = Mat4::orthographic_rh(x - radius, x + radius, y - radius, y + radius, -c.z - deep, -c.z + deep) * view;
+        self.sun = [dir.x, dir.y, dir.z, dark];
+        self.shine[1] = texel;
+    }
+
+    /// Makes surfaces with the `MIRROR` flag reflect where they lie on the plane through `point`.
+    /// `normal` is the side it reflects on. `strength` goes from 0 to 1, and slanted views show more.
+    pub fn set_mirror(&mut self, point: Vec3, normal: Vec3, strength: f32) {
+        let n = normal.normalize();
+        self.mirror = [n.x, n.y, n.z, -n.dot(point)];
+        self.shine[0] = strength;
+    }
+
+    /// Flips the world over at the mirror plane. None if there is no mirror or the camera is behind it.
+    fn mirrored(&self) -> Option<Mat4> {
+        let [x, y, z, w] = self.mirror;
+        let n = Vec3::new(x, y, z);
+        if self.shine[0] <= 0.0 || n.dot(Vec3::new(self.cam[0], self.cam[1], self.cam[2])) + w <= 0.0 {
+            return None;
+        }
+        let axis = |v: Vec3| (v - 2.0 * n.dot(v) * n).extend(0.0);
+        Some(Mat4::from_cols(axis(Vec3::X), axis(Vec3::Y), axis(Vec3::Z), (-2.0 * w * n).extend(1.0)))
+    }
 }
 
 impl Default for Globals {
@@ -97,6 +149,11 @@ impl Default for Globals {
             light_pos: [[0.0; 4]; MAX_LIGHTS],
             light_col: [[0.0; 4]; MAX_LIGHTS],
             post: [[0.0; 4], [0.0; 4], [0.0; 4], [0.0, 1.0, 1.0, 0.0]],
+            sun_proj: Mat4::IDENTITY,
+            sun: [0.0; 4],
+            mirror_proj: Mat4::IDENTITY,
+            mirror: [0.0, 1.0, 0.0, 0.0],
+            shine: [0.0; 4],
         }
     }
 }
@@ -107,6 +164,8 @@ pub struct Frame {
     pub globals: Globals,
     /// Parts of the level mesh to draw, as (first index, count).
     pub level: Vec<(u32, u32)>,
+    /// More parts of it that the camera does not see, but that cast shadows or show in the mirror.
+    pub level_unseen: Vec<(u32, u32)>,
     pub solid: Vec<Vertex>,
     /// Added to the picture: glows, beams, sparks.
     pub add: Vec<Vertex>,
@@ -123,6 +182,7 @@ impl Frame {
             list.clear();
         }
         self.level.clear();
+        self.level_unseen.clear();
         self.globals = Globals::default();
     }
 }
@@ -170,6 +230,9 @@ struct Sized {
     color: Option<Image>,
     depth: Option<Image>,
     scene_fb: vk::Framebuffer,
+    mirror_color: Option<Image>,
+    mirror_depth: Option<Image>,
+    mirror_fb: vk::Framebuffer,
     out_images: Vec<vk::Image>,
     out_views: Vec<vk::ImageView>,
     out_fbs: Vec<vk::Framebuffer>,
@@ -191,11 +254,14 @@ pub struct Gfx {
     depth_format: vk::Format,
     scene_pass: vk::RenderPass,
     post_pass: vk::RenderPass,
+    shadow_pass: vk::RenderPass,
+    shadow: Option<Image>,
+    shadow_fb: vk::Framebuffer,
     set_layout: vk::DescriptorSetLayout,
     pipe_layout: vk::PipelineLayout,
     desc_pool: vk::DescriptorPool,
     sampler: vk::Sampler,
-    /// solid, additive, blended, interface, post, level
+    /// Indexed by the constants in `pipe`.
     pipes: Vec<vk::Pipeline>,
     frames: Vec<PerFrame>,
     frame_ix: usize,
@@ -210,6 +276,23 @@ pub struct Gfx {
 }
 
 const COLOR: vk::Format = vk::Format::R8G8B8A8_SRGB;
+const FAR: vk::ClearValue = vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } };
+
+/// Places in `Gfx::pipes`.
+mod pipe {
+    pub const SOLID: usize = 0;
+    pub const ADD: usize = 1;
+    pub const BLEND: usize = 2;
+    pub const UI: usize = 3;
+    pub const POST: usize = 4;
+    pub const LEVEL: usize = 5;
+    pub const MIRROR_SOLID: usize = 6;
+    pub const MIRROR_ADD: usize = 7;
+    pub const MIRROR_BLEND: usize = 8;
+    pub const MIRROR_LEVEL: usize = 9;
+    pub const SHADOW_SOLID: usize = 10;
+    pub const SHADOW_LEVEL: usize = 11;
+}
 
 impl Gfx {
     /// With `window` it draws there, and the window has to outlive the `Gfx`. Without, it draws off screen at `size`.
@@ -332,9 +415,12 @@ impl Gfx {
                 })
                 .ok_or("No depth format is available.")?;
 
-            let scene_pass = make_pass(&dev, COLOR, Some(depth_format), vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?;
+            let scene_pass = make_pass(&dev, Some(COLOR), Some(depth_format), vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?;
             let last = if surface.is_some() { vk::ImageLayout::PRESENT_SRC_KHR } else { vk::ImageLayout::TRANSFER_SRC_OPTIMAL };
-            let post_pass = make_pass(&dev, out_format, None, last)?;
+            let post_pass = make_pass(&dev, Some(out_format), None, last)?;
+            // Every driver can both draw to and read from these two.
+            let shadow_format = if depth_format == vk::Format::D32_SFLOAT { depth_format } else { vk::Format::D16_UNORM };
+            let shadow_pass = make_pass(&dev, None, Some(shadow_format), vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?;
 
             let stages = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT;
             let bind = |i, t| vk::DescriptorSetLayoutBinding::default()
@@ -344,6 +430,8 @@ impl Gfx {
                 bind(1, vk::DescriptorType::SAMPLER),
                 bind(2, vk::DescriptorType::SAMPLED_IMAGE),
                 bind(3, vk::DescriptorType::SAMPLED_IMAGE),
+                bind(4, vk::DescriptorType::SAMPLED_IMAGE),
+                bind(5, vk::DescriptorType::SAMPLED_IMAGE),
             ];
             let set_layout = dev
                 .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&binds), None)
@@ -356,7 +444,7 @@ impl Gfx {
             let sizes = [
                 vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER, descriptor_count: n },
                 vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: n },
-                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 2 * n },
+                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 4 * n },
             ];
             let desc_pool = dev
                 .create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(n).pool_sizes(&sizes), None)
@@ -372,7 +460,7 @@ impl Gfx {
                     None,
                 )
                 .map_err(err("sampler"))?;
-            let pipes = make_pipelines(&dev, pipe_layout, scene_pass, post_pass)?;
+            let pipes = make_pipelines(&dev, pipe_layout, scene_pass, post_pass, shadow_pass)?;
 
             let mut gfx = Gfx {
                 window: surface.map(|(surface, surface_fn)| Window {
@@ -382,12 +470,13 @@ impl Gfx {
                     swapchain: vk::SwapchainKHR::null(),
                 }),
                 _entry: entry, instance, phys, mem_props, dev, queue, pool, out_format, out_linear, depth_format,
-                scene_pass, post_pass, set_layout, pipe_layout, desc_pool, sampler, pipes,
+                scene_pass, post_pass, shadow_pass, shadow: None, shadow_fb: vk::Framebuffer::null(), set_layout, pipe_layout, desc_pool, sampler, pipes,
                 frames: vec![], frame_ix: 0, sized: Sized::default(), atlas: None,
                 static_vb: None, static_ib: None,
                 want: size, vsync, dirty: false, gpu_name,
             };
             gfx.make_frames()?;
+            gfx.make_shadow(shadow_format)?;
             gfx.make_sized()?;
             gfx.set_textures(&[vec![255; TEX_SIZE * TEX_SIZE * 4]])?;
             Ok(gfx)
@@ -512,6 +601,33 @@ impl Gfx {
         Ok(())
     }
 
+    unsafe fn make_shadow(&mut self, format: vk::Format) -> R<()> {
+        let extent = vk::Extent2D { width: SHADOW_SIZE, height: SHADOW_SIZE };
+        let map = self.image(SHADOW_SIZE, SHADOW_SIZE, 1, 1, format,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::DEPTH, false)?;
+        self.shadow_fb = self.framebuffer(self.shadow_pass, &[map.view], extent)?;
+        self.write_image(4, map.view);
+        self.shadow = Some(map);
+        self.blank(self.shadow_pass, self.shadow_fb, extent, &[FAR])
+    }
+
+    unsafe fn framebuffer(&self, pass: vk::RenderPass, views: &[vk::ImageView], e: vk::Extent2D) -> R<vk::Framebuffer> {
+        self.dev.create_framebuffer(
+            &vk::FramebufferCreateInfo::default().render_pass(pass).attachments(views)
+                .width(e.width).height(e.height).layers(1), None,
+        ).map_err(err("framebuffer"))
+    }
+
+    /// Clears a picture once, so that shaders may read it even if it is never drawn to.
+    unsafe fn blank(&self, pass: vk::RenderPass, fb: vk::Framebuffer, extent: vk::Extent2D, clears: &[vk::ClearValue]) -> R<()> {
+        self.one_time(|cmd| {
+            let info = vk::RenderPassBeginInfo::default().render_pass(pass).framebuffer(fb)
+                .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent }).clear_values(clears);
+            self.dev.cmd_begin_render_pass(cmd, &info, vk::SubpassContents::INLINE);
+            self.dev.cmd_end_render_pass(cmd);
+        })
+    }
+
     unsafe fn write_image(&self, binding: u32, view: vk::ImageView) {
         let info = [vk::DescriptorImageInfo::default()
             .image_view(view).image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
@@ -525,7 +641,7 @@ impl Gfx {
     unsafe fn drop_sized(&mut self) {
         let _ = self.dev.device_wait_idle();
         let s = std::mem::take(&mut self.sized);
-        for fb in s.out_fbs.iter().chain([&s.scene_fb]) {
+        for fb in s.out_fbs.iter().chain([&s.scene_fb, &s.mirror_fb]) {
             self.dev.destroy_framebuffer(*fb, None);
         }
         for v in s.out_views {
@@ -534,7 +650,7 @@ impl Gfx {
         for r in s.rendered {
             self.dev.destroy_semaphore(r, None);
         }
-        for i in [s.color, s.depth, s.offscreen].into_iter().flatten() {
+        for i in [s.color, s.depth, s.mirror_color, s.mirror_depth, s.offscreen].into_iter().flatten() {
             self.free_image(i);
         }
     }
@@ -593,26 +709,25 @@ impl Gfx {
         // Whole-number scaling keeps every pixel square and the same size.
         let scale = ((extent.height as f32 / 270.0).round() as u32).max(1);
         let small = vk::Extent2D { width: extent.width.div_ceil(scale), height: extent.height.div_ceil(scale) };
-        let color = self.image(small.width, small.height, 1, 1, COLOR,
-            attach | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR, false)?;
-        let depth = self.image(small.width, small.height, 1, 1, self.depth_format,
-            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT, vk::ImageAspectFlags::DEPTH, false)?;
-        let fb = |pass, views: &[vk::ImageView], e: vk::Extent2D| {
-            self.dev.create_framebuffer(
-                &vk::FramebufferCreateInfo::default().render_pass(pass).attachments(views)
-                    .width(e.width).height(e.height).layers(1), None,
-            ).map_err(err("framebuffer"))
-        };
-        let scene_fb = fb(self.scene_pass, &[color.view, depth.view], small)?;
+        let color = || self.image(small.width, small.height, 1, 1, COLOR,
+            attach | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR, false);
+        let depth = || self.image(small.width, small.height, 1, 1, self.depth_format,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT, vk::ImageAspectFlags::DEPTH, false);
+        let (color, depth, mirror_color, mirror_depth) = (color()?, depth()?, color()?, depth()?);
+        let scene_fb = self.framebuffer(self.scene_pass, &[color.view, depth.view], small)?;
+        let mirror_fb = self.framebuffer(self.scene_pass, &[mirror_color.view, mirror_depth.view], small)?;
+        self.blank(self.scene_pass, mirror_fb, small, &[vk::ClearValue::default(), FAR])?;
         let mut out_fbs = vec![];
         let mut rendered = vec![];
         for v in &out_views {
-            out_fbs.push(fb(self.post_pass, &[*v], extent)?);
+            out_fbs.push(self.framebuffer(self.post_pass, &[*v], extent)?);
             rendered.push(self.dev.create_semaphore(&Default::default(), None).map_err(err("semaphore"))?);
         }
         self.write_image(3, color.view);
+        self.write_image(5, mirror_color.view);
         self.sized = Sized {
             extent, small, scale, color: Some(color), depth: Some(depth), scene_fb,
+            mirror_color: Some(mirror_color), mirror_depth: Some(mirror_depth), mirror_fb,
             out_images, out_views, out_fbs, rendered, offscreen,
         };
         self.dirty = false;
@@ -760,6 +875,11 @@ impl Gfx {
             frame.globals.params[3] = s.small.height as f32;
             frame.globals.post[3][0] = self.out_linear as u32 as f32;
             frame.globals.post[3][2] = s.scale as f32;
+            let mirror = frame.globals.mirrored();
+            match mirror {
+                Some(m) => frame.globals.mirror_proj = frame.globals.view_proj * m,
+                None => frame.globals.shine[0] = 0.0,
+            }
             std::ptr::copy_nonoverlapping(&frame.globals as *const _ as *const u8, f.uniforms.map, size_of::<Globals>());
             // The interface goes in first so that it is never the part that runs out of room.
             let mut ranges = [(0u32, 0u32); 6];
@@ -781,49 +901,70 @@ impl Gfx {
             let fog = frame.globals.fog;
             let clears = [
                 vk::ClearValue { color: vk::ClearColorValue { float32: [fog[0], fog[1], fog[2], 1.0] } },
-                vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } },
+                FAR,
             ];
             let area = |e| vk::Rect2D { offset: vk::Offset2D::default(), extent: e };
             let view = |e: vk::Extent2D, near, far| vk::Viewport {
                 x: 0.0, y: 0.0, width: e.width as f32, height: e.height as f32, min_depth: near, max_depth: far,
             };
-            d.cmd_begin_render_pass(cmd, &vk::RenderPassBeginInfo::default().render_pass(self.scene_pass)
-                .framebuffer(s.scene_fb).render_area(area(s.small)).clear_values(&clears), vk::SubpassContents::INLINE);
-            d.cmd_set_scissor(cmd, 0, &[area(s.small)]);
-            d.cmd_set_viewport(cmd, 0, &[view(s.small, 0.1, 1.0)]);
+            let begin = |pass, fb, e: vk::Extent2D, clears: &[vk::ClearValue], near| {
+                d.cmd_begin_render_pass(cmd, &vk::RenderPassBeginInfo::default().render_pass(pass)
+                    .framebuffer(fb).render_area(area(e)).clear_values(clears), vk::SubpassContents::INLINE);
+                d.cmd_set_scissor(cmd, 0, &[area(e)]);
+                d.cmd_set_viewport(cmd, 0, &[view(e, near, 1.0)]);
+            };
             let bind = |p: usize| d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipes[p]);
             let draw = |r: (u32, u32)| if r.1 > 0 { d.cmd_draw(cmd, r.1, 1, r.0, 0) };
-            bind(5);
-            if let (Some(vb), Some(ib)) = (&self.static_vb, &self.static_ib) {
-                d.cmd_bind_vertex_buffers(cmd, 0, &[vb.buf], &[0]);
-                d.cmd_bind_index_buffer(cmd, ib.buf, 0, vk::IndexType::UINT32);
-                for (start, count) in &frame.level {
-                    d.cmd_draw_indexed(cmd, *count, 1, *start, 0, 0);
+            let draw_level = |p: usize, lists: &[&[(u32, u32)]]| {
+                if let (Some(vb), Some(ib)) = (&self.static_vb, &self.static_ib) {
+                    bind(p);
+                    d.cmd_bind_vertex_buffers(cmd, 0, &[vb.buf], &[0]);
+                    d.cmd_bind_index_buffer(cmd, ib.buf, 0, vk::IndexType::UINT32);
+                    for (start, count) in lists.iter().copied().flatten() {
+                        d.cmd_draw_indexed(cmd, *count, 1, *start, 0, 0);
+                    }
                 }
+                d.cmd_bind_vertex_buffers(cmd, 0, &[f.vertices.buf], &[0]);
+            };
+            if frame.globals.sun[3] > 0.0 {
+                begin(self.shadow_pass, self.shadow_fb, vk::Extent2D { width: SHADOW_SIZE, height: SHADOW_SIZE }, &[FAR], 0.0);
+                draw_level(pipe::SHADOW_LEVEL, &[&frame.level, &frame.level_unseen]);
+                bind(pipe::SHADOW_SOLID);
+                draw(solid);
+                d.cmd_end_render_pass(cmd);
             }
-            d.cmd_bind_vertex_buffers(cmd, 0, &[f.vertices.buf], &[0]);
-            bind(0);
+            if mirror.is_some() {
+                begin(self.scene_pass, s.mirror_fb, s.small, &clears, 0.1);
+                draw_level(pipe::MIRROR_LEVEL, &[&frame.level, &frame.level_unseen]);
+                bind(pipe::MIRROR_SOLID);
+                draw(solid);
+                bind(pipe::MIRROR_BLEND);
+                draw(blend);
+                bind(pipe::MIRROR_ADD);
+                draw(add);
+                d.cmd_end_render_pass(cmd);
+            }
+
+            begin(self.scene_pass, s.scene_fb, s.small, &clears, 0.1);
+            draw_level(pipe::LEVEL, &[&frame.level]);
+            bind(pipe::SOLID);
             draw(solid);
-            bind(2);
+            bind(pipe::BLEND);
             draw(blend);
-            bind(1);
+            bind(pipe::ADD);
             draw(add);
             // The gun lives in its own slice of the depth range, so it never pokes into walls.
             d.cmd_set_viewport(cmd, 0, &[view(s.small, 0.0, 0.1)]);
-            bind(0);
+            bind(pipe::SOLID);
             draw(gun);
-            bind(1);
+            bind(pipe::ADD);
             draw(gun_add);
-            bind(3);
+            bind(pipe::UI);
             draw(ui);
             d.cmd_end_render_pass(cmd);
 
-            d.cmd_begin_render_pass(cmd, &vk::RenderPassBeginInfo::default().render_pass(self.post_pass)
-                .framebuffer(s.out_fbs[image as usize]).render_area(area(s.extent)).clear_values(&clears[..1]),
-                vk::SubpassContents::INLINE);
-            d.cmd_set_scissor(cmd, 0, &[area(s.extent)]);
-            d.cmd_set_viewport(cmd, 0, &[view(s.extent, 0.0, 1.0)]);
-            bind(4);
+            begin(self.post_pass, s.out_fbs[image as usize], s.extent, &clears[..1], 0.0);
+            bind(pipe::POST);
             d.cmd_draw(cmd, 3, 1, 0, 0);
             d.cmd_end_render_pass(cmd);
 
@@ -891,6 +1032,10 @@ impl Drop for Gfx {
             if let Some(a) = self.atlas.take() {
                 self.free_image(a);
             }
+            self.dev.destroy_framebuffer(self.shadow_fb, None);
+            if let Some(i) = self.shadow.take() {
+                self.free_image(i);
+            }
             for p in &self.pipes {
                 self.dev.destroy_pipeline(*p, None);
             }
@@ -900,6 +1045,7 @@ impl Drop for Gfx {
             self.dev.destroy_descriptor_set_layout(self.set_layout, None);
             self.dev.destroy_render_pass(self.scene_pass, None);
             self.dev.destroy_render_pass(self.post_pass, None);
+            self.dev.destroy_render_pass(self.shadow_pass, None);
             self.dev.destroy_command_pool(self.pool, None);
             if let Some(w) = &self.window {
                 w.swap_fn.destroy_swapchain(w.swapchain, None);
@@ -939,21 +1085,26 @@ fn half_size(src: &[u8], size: usize) -> Vec<u8> {
     out
 }
 
-unsafe fn make_pass(dev: &Device, color: vk::Format, depth: Option<vk::Format>, last: vk::ImageLayout) -> R<vk::RenderPass> {
-    let mut atts = vec![vk::AttachmentDescription::default()
-        .format(color).samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::STORE)
+/// Ends with the picture in layout `last`: the colour if there is one, otherwise the depth.
+unsafe fn make_pass(dev: &Device, color: Option<vk::Format>, depth: Option<vk::Format>, last: vk::ImageLayout) -> R<vk::RenderPass> {
+    let att = |format, store, layout| vk::AttachmentDescription::default()
+        .format(format).samples(vk::SampleCountFlags::TYPE_1)
+        .load_op(vk::AttachmentLoadOp::CLEAR).store_op(store)
         .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE).stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .final_layout(last)];
-    if let Some(d) = depth {
-        atts.push(vk::AttachmentDescription::default()
-            .format(d).samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE).stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL));
+        .final_layout(layout);
+    let mut atts = vec![];
+    let mut c = vec![];
+    if let Some(f) = color {
+        c.push(vk::AttachmentReference { attachment: 0, layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL });
+        atts.push(att(f, vk::AttachmentStoreOp::STORE, last));
     }
-    let c = [vk::AttachmentReference { attachment: 0, layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL }];
-    let d = vk::AttachmentReference { attachment: 1, layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+    let d = vk::AttachmentReference { attachment: atts.len() as u32, layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+    if let Some(f) = depth {
+        atts.push(match color {
+            Some(_) => att(f, vk::AttachmentStoreOp::DONT_CARE, vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+            None => att(f, vk::AttachmentStoreOp::STORE, last),
+        });
+    }
     let mut sub = vk::SubpassDescription::default().pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS).color_attachments(&c);
     if depth.is_some() {
         sub = sub.depth_stencil_attachment(&d);
@@ -969,9 +1120,9 @@ unsafe fn make_pass(dev: &Device, color: vk::Format, depth: Option<vk::Format>, 
         },
         vk::SubpassDependency {
             src_subpass: 0, dst_subpass: vk::SUBPASS_EXTERNAL,
-            src_stage_mask: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            src_stage_mask: draws,
             dst_stage_mask: vk::PipelineStageFlags::FRAGMENT_SHADER | vk::PipelineStageFlags::TRANSFER,
-            src_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            src_access_mask: writes,
             dst_access_mask: vk::AccessFlags::SHADER_READ | vk::AccessFlags::TRANSFER_READ, ..Default::default()
         },
     ];
@@ -980,7 +1131,9 @@ unsafe fn make_pass(dev: &Device, color: vk::Format, depth: Option<vk::Format>, 
         .map_err(err("render pass"))
 }
 
-unsafe fn make_pipelines(dev: &Device, layout: vk::PipelineLayout, scene: vk::RenderPass, post: vk::RenderPass) -> R<Vec<vk::Pipeline>> {
+unsafe fn make_pipelines(
+    dev: &Device, layout: vk::PipelineLayout, scene: vk::RenderPass, post: vk::RenderPass, shadow: vk::RenderPass,
+) -> R<Vec<vk::Pipeline>> {
     let module = |bytes: &[u8]| {
         let words = ash::util::read_spv(&mut std::io::Cursor::new(bytes)).map_err(err("shader"))?;
         dev.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).map_err(err("shader"))
@@ -989,12 +1142,23 @@ unsafe fn make_pipelines(dev: &Device, layout: vk::PipelineLayout, scene: vk::Re
     let post_mod = module(include_bytes!(concat!(env!("OUT_DIR"), "/post.spv")))?;
 
     let mut out = vec![];
-    for kind in 0..6 {
-        let is_post = kind == 4;
-        let is_level = kind == 5;
+    for kind in 0..=pipe::SHADOW_LEVEL {
+        let is_post = kind == pipe::POST;
+        let is_level = matches!(kind, pipe::LEVEL | pipe::MIRROR_LEVEL | pipe::SHADOW_LEVEL);
+        let is_solid = matches!(kind, pipe::SOLID | pipe::MIRROR_SOLID | pipe::SHADOW_SOLID) || is_level;
+        let is_mirror = matches!(kind, pipe::MIRROR_SOLID..=pipe::MIRROR_LEVEL);
+        let is_shadow = kind >= pipe::SHADOW_SOLID;
         let m = if is_post { post_mod } else { scene_mod };
+        let (vs, fs) = match kind {
+            pipe::LEVEL => (c"vs_level", c"fs"),
+            pipe::MIRROR_LEVEL => (c"vs_level_mirror", c"fs_mirror"),
+            pipe::SHADOW_LEVEL => (c"vs_level_shadow", c"fs_shadow"),
+            pipe::SHADOW_SOLID => (c"vs_shadow", c"fs_shadow"),
+            _ if is_mirror => (c"vs_mirror", c"fs_mirror"),
+            _ => (c"vs", c"fs"),
+        };
         let stage = |s, n: &'static CStr| vk::PipelineShaderStageCreateInfo::default().stage(s).module(m).name(n);
-        let stages = [stage(vk::ShaderStageFlags::VERTEX, if is_level { c"vs_level" } else { c"vs" }), stage(vk::ShaderStageFlags::FRAGMENT, c"fs")];
+        let stages = [stage(vk::ShaderStageFlags::VERTEX, vs), stage(vk::ShaderStageFlags::FRAGMENT, fs)];
         let binds = [vk::VertexInputBindingDescription {
             binding: 0, stride: if is_level { size_of::<LevelVertex>() } else { size_of::<Vertex>() } as u32, input_rate: vk::VertexInputRate::VERTEX,
         }];
@@ -1019,27 +1183,31 @@ unsafe fn make_pipelines(dev: &Device, layout: vk::PipelineLayout, scene: vk::Re
         }
         let asm = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
         let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
-        let cull = if kind == 0 || is_level { vk::CullModeFlags::BACK } else { vk::CullModeFlags::NONE };
+        // Anything can block the sun, whichever way it faces.
+        let cull = if is_solid && !is_shadow { vk::CullModeFlags::BACK } else { vk::CullModeFlags::NONE };
+        let front = if is_mirror { vk::FrontFace::CLOCKWISE } else { vk::FrontFace::COUNTER_CLOCKWISE };
         let raster = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL).cull_mode(cull).front_face(vk::FrontFace::COUNTER_CLOCKWISE).line_width(1.0);
+            .polygon_mode(vk::PolygonMode::FILL).cull_mode(cull).front_face(front).line_width(1.0)
+            .depth_bias_enable(is_shadow).depth_bias_constant_factor(1.0).depth_bias_slope_factor(1.5);
         let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
         let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(kind <= 2 || is_level).depth_write_enable(kind == 0 || is_level).depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
+            .depth_test_enable(!is_post && kind != pipe::UI).depth_write_enable(is_solid).depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
         let mut blend = vk::PipelineColorBlendAttachmentState::default().color_write_mask(vk::ColorComponentFlags::RGBA);
-        if matches!(kind, 1..=3) {
-            let dst = if kind == 1 { vk::BlendFactor::ONE } else { vk::BlendFactor::ONE_MINUS_SRC_ALPHA };
+        let is_add = matches!(kind, pipe::ADD | pipe::MIRROR_ADD);
+        if is_add || matches!(kind, pipe::BLEND | pipe::MIRROR_BLEND | pipe::UI) {
+            let dst = if is_add { vk::BlendFactor::ONE } else { vk::BlendFactor::ONE_MINUS_SRC_ALPHA };
             blend = blend.blend_enable(true)
                 .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA).dst_color_blend_factor(dst).color_blend_op(vk::BlendOp::ADD)
                 .src_alpha_blend_factor(vk::BlendFactor::ZERO).dst_alpha_blend_factor(vk::BlendFactor::ONE).alpha_blend_op(vk::BlendOp::ADD);
         }
         let blends = [blend];
-        let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blends);
+        let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(if is_shadow { &[] } else { &blends });
         let dyns = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
         let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyns);
         let info = vk::GraphicsPipelineCreateInfo::default()
             .stages(&stages).vertex_input_state(&input).input_assembly_state(&asm).viewport_state(&vp)
             .rasterization_state(&raster).multisample_state(&ms).depth_stencil_state(&depth).color_blend_state(&blend)
-            .dynamic_state(&dynamic).layout(layout).render_pass(if is_post { post } else { scene });
+            .dynamic_state(&dynamic).layout(layout).render_pass(if is_post { post } else if is_shadow { shadow } else { scene });
         out.push(dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None).map_err(|(_, e)| format!("pipeline {kind}: {e}"))?[0]);
     }
     dev.destroy_shader_module(scene_mod, None);

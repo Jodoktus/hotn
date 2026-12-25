@@ -1,4 +1,4 @@
-//! A turning cube with a light, a glow and some text.
+//! A turning cube over a polished floor, with a shadow, a light, a glow and some text.
 //!
 //!     cargo run --release --example cube                 # in a window, Escape closes it
 //!     cargo run --release --example cube -- picture.png  # one picture, without a window
@@ -6,7 +6,7 @@
 //! `--validate` turns on Vulkan's validation layer.
 use glam::{Mat4, Vec3, Vec4};
 use hotn::font::{self, WHITE};
-use hotn::gfx::{Frame, Gfx, EMISSIVE, SOFT, TEX_SIZE};
+use hotn::gfx::{Frame, Gfx, EMISSIVE, MIRROR, SOFT, TEX_SIZE};
 use hotn::mesh::{sprite, Builder, Light, Ui};
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,6 +18,7 @@ use winit::window::{Window, WindowId};
 
 const TILES: u32 = font::COUNT as u32;
 const HALO: u32 = TILES + 1;
+const FLOOR: f32 = -1.2;
 
 fn textures() -> Vec<Vec<u8>> {
     let paint = |f: &dyn Fn(usize, usize) -> [u8; 4]| -> Vec<u8> {
@@ -50,9 +51,14 @@ fn scene(f: &mut Frame, size: (f32, f32), gpu: &str, time: f32) {
     g.light_col[0] = [2.0, 0.7, 0.2, 0.0];
     g.virus[3] = 1.0; // number of lights
 
-    let light = Light { ambient: Vec3::splat(0.12), dir: Vec3::new(0.4, 0.8, 0.45).normalize(), color: Vec3::new(0.4, 0.5, 0.7) };
-    let mut b = Builder { out: &mut f.solid, flags: 0, light, density: 0.5 };
-    b.cube(&Mat4::IDENTITY, Vec3::new(0.0, -1.1, 0.0), Vec3::new(9.0, 0.2, 9.0), TILES, Vec3::ONE);
+    let sun = Vec3::new(0.5, 0.8, 0.35);
+    g.set_sun(sun, Vec3::ZERO, 8.0, 0.75);
+    g.set_mirror(Vec3::new(0.0, FLOOR, 0.0), Vec3::Y, 0.7);
+
+    let light = Light { ambient: Vec3::splat(0.12), dir: sun.normalize(), color: Vec3::new(0.4, 0.5, 0.7) };
+    let mut b = Builder { out: &mut f.solid, flags: MIRROR, light, density: 0.5 };
+    b.cube(&Mat4::IDENTITY, Vec3::new(0.0, FLOOR - 0.1, 0.0), Vec3::new(9.0, 0.2, 9.0), TILES, Vec3::ONE);
+    b.flags = 0;
     let turn = Mat4::from_rotation_y(time * 0.7) * Mat4::from_rotation_x(time * 0.4);
     b.cube(&turn, Vec3::ZERO, Vec3::splat(1.3), TILES, Vec3::new(1.0, 0.45, 0.4));
 

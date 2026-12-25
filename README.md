@@ -4,7 +4,8 @@ A small Vulkan 1.0 renderer in Rust with a low-resolution retro look. It was tak
 Breakpoint, and knows nothing about the game's maps, enemies or rules.
 
 The scene is drawn into a small picture, about 270 pixels high. A second pass scales it up by whole
-pixels, dithers it to 15-bit colour and adds screen effects.
+pixels, dithers it to 15-bit colour and adds screen effects. A sun can cast shadows, and one flat surface can
+reflect the scene.
 
 ## Try it
 
@@ -43,7 +44,7 @@ loop {
 
 | File | What it does |
 |---|---|
-| `src/gfx.rs` | `Gfx`: device, swapchain, textures, the two passes. `Frame`, `Globals`, `Vertex`, `LevelVertex` |
+| `src/gfx.rs` | `Gfx`: device, swapchain, textures, the passes. `Frame`, `Globals`, `Vertex`, `LevelVertex` |
 | `src/mesh.rs` | Builds triangles: `Builder` (boxes, turned shapes), `sprite`, `beam`, and `Ui` (rectangles, text) |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
 | `shaders/scene.wgsl` | Everything in the scene and the interface |
@@ -63,6 +64,7 @@ loop {
 | List | Drawn as |
 |---|---|
 | `level` | Parts (first index, count) of the mesh given to `Gfx::set_static` |
+| `level_unseen` | More parts of it, drawn only for shadows and the mirror |
 | `solid`, `gun` | Opaque. Texels with alpha under 0.5 are cut out |
 | `add`, `gun_add` | Added to the picture |
 | `blend` | Alpha blended |
@@ -83,7 +85,30 @@ poke into walls. Their vertices need the `GUN` flag to use `gun_proj`.
 | `EMISSIVE` | Ignores lights, and shows further through fog |
 | `WORLD` | The infection can overwrite it |
 | `SOFT` | Alpha is blended. Use it in `add` and `blend` |
-| `SKY` | No fog |
+| `SKY` | No fog, and casts no shadow |
+| `MIRROR` | Reflects, where it lies on the mirror plane |
+
+### Shadows and reflections
+
+Both are off until you ask for them, every frame, after `Frame::clear`:
+
+```rust
+// Direction towards the sun, centre and radius of the area with shadows, darkness from 0 to 1.
+frame.globals.set_sun(vec3(0.5, 0.8, 0.35), player, 20.0, 0.7);
+// A point on the mirror, the side it reflects on, strength from 0 to 1.
+frame.globals.set_mirror(vec3(0.0, 0.0, 0.0), Vec3::Y, 0.6);
+```
+
+- The sun only takes light away. The light itself is in the vertex colours, so give `set_sun` the direction
+  that they were made with.
+- `level` and `solid` cast shadows. Everything receives them except `EMISSIVE`, `GUN`, `SKY` and `UI` vertices.
+  The lights in `light_pos` cast none.
+- Set `cam` too, or the mirror stays off. There is one mirror plane. Vertices need the `MIRROR` flag to reflect,
+  and only where they lie on the plane, so a floor's sides stay plain.
+- The gun and the interface do not show in the mirror.
+- If you leave parts of the level out because the camera does not see them, list them in `level_unseen`, or
+  their shadows and reflections go missing.
+- The mirror draws the scene a second time, and the sun draws `level` and `solid` once more.
 
 ### `Globals`
 
@@ -98,6 +123,8 @@ poke into walls. Their vertices need the `GUN` flag to use `gun_proj`.
 | `circles` | Infected areas: x, z, radius |
 | `refuge` | An area the infection stays out of: x, z, radius, strength |
 | `light_pos`, `light_col` | Up to 24 lights: x, y, z, radius, and colour |
+| `sun`, `sun_proj`, `mirror`, `shine` | Set by `set_sun` and `set_mirror` |
+| `mirror_proj` | `draw` fills it in |
 | `post[0]` | Colour split, scanlines, tearing, block size |
 | `post[1]` | Noise, roll, red edges, fade to black |
 | `post[2]` | Tint colour and amount |
