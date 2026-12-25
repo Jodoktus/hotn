@@ -151,6 +151,23 @@ fn the_mirror_shows_what_stands_on_it() {
 }
 
 #[test]
+fn puddles_leave_dry_ground_between_them() {
+    let mut g = gfx();
+    let mut look = |coverage: f32| {
+        let mut f = floor(MIRROR);
+        f.solid.extend(square(Vec3::new(0.0, 1.0, -2.0), Vec3::X * 3.0, Vec3::Y * 0.8, EMISSIVE, [1.0, 0.0, 0.0, 1.0]));
+        f.globals.set_mirror(Vec3::ZERO, Vec3::Y, 1.0);
+        f.globals.set_puddles(coverage, 0.0);
+        let px = g.draw(&mut f, true).unwrap().unwrap();
+        // Spots along the reflection, some wet and some not.
+        (0..24).map(|i| seen(&px, &f, Vec3::new(-2.3 + i as f32 * 0.2, -0.8, -2.0))).map(|c| c[0] as i32 - c[1] as i32).collect::<Vec<_>>()
+    };
+    let (evenly, patchy) = (look(0.0), look(0.65));
+    let strong = |v: &[i32]| v.iter().filter(|d| **d > 100).count();
+    assert!(strong(&patchy) > 0 && strong(&patchy) < strong(&evenly), "{evenly:?} {patchy:?}");
+}
+
+#[test]
 fn large_faces_that_leave_the_picture_keep_their_texture() {
     let mut g = gfx();
     g.resize(1280, 720);

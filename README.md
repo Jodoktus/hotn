@@ -100,6 +100,8 @@ Both are off until you ask for them, every frame, after `Frame::clear`:
 frame.globals.set_sun(vec3(0.5, 0.8, 0.35), player, 20.0, 0.7);
 // A point on the mirror, the side it reflects on, strength from 0 to 1.
 frame.globals.set_mirror(vec3(0.0, 0.0, 0.0), Vec3::Y, 0.6);
+// Optional, for wet ground: how much is under water, and how far the picture in it trembles, in pixels.
+frame.globals.set_puddles(0.5, 1.0);
 ```
 
 - The sun only takes light away. The light itself is in the vertex colours, so give `set_sun` the direction

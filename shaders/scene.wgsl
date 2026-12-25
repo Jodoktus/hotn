@@ -18,7 +18,7 @@ struct Globals {
     sun: vec4<f32>,           // direction towards the sun, how dark its shadows are
     mirror_proj: mat4x4<f32>, // view_proj of the mirrored world
     mirror: vec4<f32>,        // plane: normal, offset
-    shine: vec4<f32>,         // how much the mirror shows, shadow map texel in metres
+    shine: vec4<f32>,         // how much the mirror shows, shadow map texel in metres, puddles, ripple
     light_dir: array<vec4<f32>, 24>, // where a spotlight points, cosine of its half angle. Zero for all round
     gloss: vec4<f32>,         // how much lights care about facing, highlights, their sharpness
     bloom: vec4<f32>,         // strength, brightness where it starts
@@ -227,12 +227,38 @@ fn fs_shadow(i: Out) {
 fn fs(i: Out) -> @location(0) vec4<f32> {
     var c = shade(i, g.cam.xyz, 1.0);
     if (i.tex & MIRROR) != 0u && g.shine.x > 0.0 && abs(dot(g.mirror.xyz, i.world) + g.mirror.w) < 0.03 {
+        var strength = g.shine.x;
+        var at = vec2<i32>(i.clip.xy);
+        if g.shine.z > 0.0 {
+            // Water stands in patches. Between them the ground is only damp, and fallen snow hides both.
+            var wet = puddle(i.world.xz);
+            if i.snow > 0.0 { wet *= 1.0 - step(0.01, snow_on(i.world, 1.0, i.snow)); }
+            strength *= mix(0.15, 1.0, wet);
+            c = vec4<f32>(c.rgb * (1.0 - 0.4 * wet), c.a);
+        }
+        if g.shine.w > 0.0 {
+            // Rings and wind: the picture in the water trembles sideways by a few pixels.
+            let p = floor(i.world.xz * 6.0);
+            let wave = sin(p.y * 1.7 + g.cam.w * 2.3) + sin(p.x * 1.1 - g.cam.w * 1.6);
+            at.x = clamp(at.x + i32(round(wave * g.shine.w)), 0, i32(g.params.z) - 1);
+        }
         // The mirrored world was drawn from the same camera, so its picture lines up with this one.
-        let seen = textureLoad(mirrored, vec2<i32>(i.clip.xy), 0).rgb;
+        let seen = textureLoad(mirrored, at, 0).rgb;
         let slant = 1.0 - abs(dot(normalize(g.cam.xyz - i.world), g.mirror.xyz));
-        c = vec4<f32>(mix(c.rgb, seen, clamp(g.shine.x * (0.4 + 0.6 * slant * slant), 0.0, 1.0)), c.a);
+        c = vec4<f32>(mix(c.rgb, seen, clamp(strength * (0.4 + 0.6 * slant * slant), 0.0, 1.0)), c.a);
     }
     return c;
+}
+
+/// 1 where there is a puddle, 0 where there is none, in squares of whole texels.
+fn puddle(xz: vec2<f32>) -> f32 {
+    let q = floor(xz * 8.0) / 8.0 / 2.6;
+    let i = floor(q);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), q - i);
+    let n = mix(
+        mix(hash3(vec3<f32>(i, 17.0)), hash3(vec3<f32>(i + vec2<f32>(1.0, 0.0), 17.0)), f.x),
+        mix(hash3(vec3<f32>(i + vec2<f32>(0.0, 1.0), 17.0)), hash3(vec3<f32>(i + 1.0, 17.0)), f.x), f.y);
+    return smoothstep(0.0, 0.08, n - (1.0 - g.shine.z));
 }
 
 @fragment

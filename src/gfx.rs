@@ -108,7 +108,7 @@ pub struct Globals {
     pub mirror_proj: Mat4,
     /// The mirror plane, as normal and offset. `set_mirror` fills it in.
     pub mirror: [f32; 4],
-    /// How much the mirror shows, and the size of a shadow map texel in metres.
+    /// How much the mirror shows, the size of a shadow map texel in metres, puddles and ripple.
     pub shine: [f32; 4],
     /// Where each spotlight points and the cosine of its half angle. Zero for lights that shine all round.
     pub light_dir: [[f32; 4]; MAX_LIGHTS],
@@ -178,6 +178,14 @@ impl Globals {
         let n = normal.normalize();
         self.mirror = [n.x, n.y, n.z, -n.dot(point)];
         self.shine[0] = strength;
+    }
+
+    /// Breaks the mirror into puddles on level ground, for wet streets. `coverage` is about how much of the
+    /// ground is under water, from 0 (the default: all of it mirrors evenly) to 1. `ripple` is how far the
+    /// reflection trembles, in pixels of the small picture.
+    pub fn set_puddles(&mut self, coverage: f32, ripple: f32) {
+        self.shine[2] = coverage.clamp(0.0, 1.0);
+        self.shine[3] = ripple.max(0.0);
     }
 
     /// Flips the world over at the mirror plane. None if there is no mirror or the camera is behind it.
