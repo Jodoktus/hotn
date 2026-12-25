@@ -110,6 +110,36 @@ pub fn beam(out: &mut Vec<Vertex>, eye: Vec3, a: Vec3, b: Vec3, half: f32, tex: 
     }
 }
 
+/// The visible beam of a spotlight in dusty air, for `Frame::add`. `angle` is from the middle to the edge, in
+/// radians. It fades along its length and towards its sides. `tex` needs the flags `SOFT` and `EMISSIVE`.
+#[allow(clippy::too_many_arguments)]
+pub fn cone(out: &mut Vec<Vertex>, eye: Vec3, tip: Vec3, dir: Vec3, length: f32, angle: f32, tex: u32, color: Vec4) {
+    const SIDES: usize = 32;
+    const RINGS: usize = 6;
+    let dir = dir.normalize();
+    let (right, up) = dir.any_orthonormal_pair();
+    let (sin, cos) = angle.sin_cos();
+    let corner = |ring: usize, side: usize| {
+        let along = ring as f32 / RINGS as f32;
+        let (s, c) = (side as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+        let out = right * c + up * s;
+        let p = tip + (dir * cos + out * sin) * (along * length / cos);
+        // Edge on, the beam has no depth to look through.
+        let deep = (out * cos - dir * sin).dot((eye - p).normalize_or_zero()).abs();
+        let c = color * Vec4::new(1.0, 1.0, 1.0, deep * deep * (1.0 - along) * (1.0 - along));
+        Vertex { pos: p.into(), uv: [0.1; 2], tex, color: c.into() }
+    };
+    for ring in 0..RINGS {
+        for side in 0..SIDES {
+            let q = [corner(ring, side), corner(ring + 1, side), corner(ring + 1, side + 1), corner(ring, side + 1)];
+            out.extend([q[0], q[1], q[2]]);
+            if ring > 0 {
+                out.extend([q[0], q[2], q[3]]);
+            }
+        }
+    }
+}
+
 /// Interface drawing, in pixels of the small picture.
 pub struct Ui<'a> {
     pub out: &'a mut Vec<Vertex>,

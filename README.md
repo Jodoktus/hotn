@@ -4,8 +4,8 @@ A small Vulkan 1.0 renderer in Rust with a low-resolution retro look. It was tak
 Breakpoint, and knows nothing about the game's maps, enemies or rules.
 
 The scene is drawn into a small picture, about 270 pixels high. A second pass scales it up by whole
-pixels, dithers it to 15-bit colour and adds screen effects. A sun can cast shadows, and one flat surface can
-reflect the scene.
+pixels, dithers it to 15-bit colour and adds screen effects. There are round lights and spotlights with
+highlights and bloom, a sun can cast shadows, and one flat surface can reflect the scene.
 
 ## Try it
 
@@ -47,7 +47,7 @@ loop {
 |---|---|
 | `src/gfx.rs` | `Gfx`: device, swapchain, textures, the passes. `Frame`, `Globals`, `Vertex`, `LevelVertex` |
 | `src/cull.rs` | Finds the parts of the level that a picture can show |
-| `src/mesh.rs` | Builds triangles: `Builder` (boxes, turned shapes), `sprite`, `beam`, and `Ui` (rectangles, text) |
+| `src/mesh.rs` | Builds triangles: `Builder` (boxes, turned shapes), `sprite`, `beam`, `cone`, and `Ui` (rectangles, text) |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
 | `shaders/scene.wgsl` | Everything in the scene and the interface |
 | `shaders/post.wgsl` | Scaling, dithering and screen effects |
@@ -113,6 +113,26 @@ frame.globals.set_mirror(vec3(0.0, 0.0, 0.0), Vec3::Y, 0.6);
 - The mirror draws the scene a second time, and the sun draws `level` and `solid` once more. Both keep to what
   can be seen: without a mirror in view, the mirror costs next to nothing.
 
+### Lights
+
+Like the sun, these have to be set every frame, after `Frame::clear`:
+
+```rust
+let g = &mut frame.globals;
+g.add_light(lamp, 4.0, vec3(2.0, 0.7, 0.2));                // position, radius, colour
+g.add_spot(from, direction, 9.0, 0.3, vec3(0.2, 0.9, 2.2)); // the angle is from the middle to the edge
+g.set_shading(0.9, 0.8, 40.0);                              // facing, highlights, their sharpness
+g.set_bloom(0.9, 0.55);                                     // strength, how bright a pixel has to be
+// The beam in the air. A `sprite` at `from` makes a good lamp for it.
+cone(&mut frame.add, eye, from, direction, 5.5, 0.3, WHITE | SOFT | EMISSIVE, vec4(0.1, 0.3, 0.8, 1.0));
+```
+
+- There is room for 24 lights of both kinds together. `add_light` and `add_spot` return false when it is full.
+- Without `set_shading`, a light reaches all sides of a thing alike. It is flat shading, with one normal per
+  triangle, and leaves out the `GUN`, `SOFT` and `EMISSIVE` vertices.
+- Lights shine through walls. Only the sun casts shadows.
+- The interface does not glow, and no glow falls on it.
+
 ### Speed
 
 - The level mesh is tested in chunks of 64 triangles, in the order of its indices, and only chunks in view are
@@ -120,6 +140,7 @@ frame.globals.set_mirror(vec3(0.0, 0.0, 0.0), Vec3::Y, 0.6);
   index list, or the chunks get too big to leave out.
 - While the level wobbles (`virus[1]`), all of it is drawn.
 - The other lists are drawn as they are, so leave out what is far out of view yourself.
+- Every light is worked out for every pixel, so add only those near the camera. Bloom has a small fixed cost.
 - Textures without transparent texels make shadows cheaper.
 - A smaller radius in `set_sun` draws less.
 
@@ -135,7 +156,8 @@ frame.globals.set_mirror(vec3(0.0, 0.0, 0.0), Vec3::Y, 0.6);
 | `spread` | Number of circles, their soft edge, settled snow (0 to 1) |
 | `circles` | Infected areas: x, z, radius |
 | `refuge` | An area the infection stays out of: x, z, radius, strength |
-| `light_pos`, `light_col` | Up to 24 lights: x, y, z, radius, and colour |
+| `light_pos`, `light_col`, `light_dir` | Up to 24 lights. `add_light` and `add_spot` fill them in |
+| `gloss`, `bloom` | Set by `set_shading` and `set_bloom` |
 | `sun`, `sun_proj`, `mirror`, `shine` | Set by `set_sun` and `set_mirror` |
 | `mirror_proj` | `draw` fills it in |
 | `post[0]` | Colour split, scanlines, tearing, block size |

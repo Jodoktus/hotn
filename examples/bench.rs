@@ -41,7 +41,7 @@ fn town() -> (Vec<LevelVertex>, Vec<u32>) {
     (level, indices)
 }
 
-fn scene(f: &mut Frame, size: (f32, f32), indices: u32, t: f32, sun: bool, mirror: bool, lights: usize) {
+fn scene(f: &mut Frame, size: (f32, f32), indices: u32, t: f32, sun: bool, mirror: bool, lights: usize, fancy: bool) {
     f.clear();
     let eye = Vec3::new(t * 2.0, 2.2, 0.3);
     let dir = Vec3::new((t * 0.5).cos(), -0.12, (t * 0.5).sin()).normalize();
@@ -61,6 +61,13 @@ fn scene(f: &mut Frame, size: (f32, f32), indices: u32, t: f32, sun: bool, mirro
         let a = i as f32 * 2.4;
         g.light_pos[i] = [eye.x + a.cos() * i as f32, 1.5, a.sin() * i as f32, 5.0];
         g.light_col[i] = [1.5, 0.7, 0.3, 0.0];
+    }
+    if fancy {
+        g.set_shading(1.0, 0.5, 40.0);
+        g.set_bloom(0.8, 0.6);
+        for i in 0..lights {
+            g.light_dir[i] = [0.0, -1.0, 0.0, 0.7];
+        }
     }
     f.level.push((0, indices));
     let mut b = Builder { out: &mut f.solid, flags: 0, light: light(), density: 0.5 };
@@ -86,14 +93,15 @@ fn main() -> Result<(), String> {
     gfx.set_static(&vertices, &indices)?;
     println!("{}, {} level triangles", gfx.gpu_name, indices.len() / 3);
     let mut f = Frame::default();
-    for (name, sun, mirror, lights) in
-        [("plain", false, false, 0), ("lights", false, false, 24), ("sun", true, false, 0), ("mirror", false, true, 0), ("all", true, true, 24)]
+    for (name, sun, mirror, lights, fancy) in
+        [("plain", false, false, 0, false), ("lights", false, false, 24, false), ("spots", false, false, 24, true),
+            ("sun", true, false, 0, false), ("mirror", false, true, 0, false), ("all", true, true, 24, true)]
     {
         let mut best = f32::MAX;
         for _ in 0..3 {
             let start = Instant::now();
             for i in 0..FRAMES {
-                scene(&mut f, gfx.small_size(), indices.len() as u32, i as f32 / 10.0, sun, mirror, lights);
+                scene(&mut f, gfx.small_size(), indices.len() as u32, i as f32 / 10.0, sun, mirror, lights, fancy);
                 gfx.draw(&mut f, false)?;
             }
             best = best.min(start.elapsed().as_secs_f32() * 1000.0 / FRAMES as f32);
@@ -102,7 +110,7 @@ fn main() -> Result<(), String> {
         if let Some(dir) = &folder {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             for i in 0..4 {
-                scene(&mut f, gfx.small_size(), indices.len() as u32, i as f32 * 1.3, sun, mirror, lights);
+                scene(&mut f, gfx.small_size(), indices.len() as u32, i as f32 * 1.3, sun, mirror, lights, fancy);
                 let px = gfx.draw(&mut f, true)?.ok_or("no picture")?;
                 let file = std::fs::File::create(format!("{dir}/{name}{i}.png")).map_err(|e| e.to_string())?;
                 let mut png = png::Encoder::new(file, SIZE.0, SIZE.1);

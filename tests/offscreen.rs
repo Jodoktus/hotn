@@ -182,3 +182,73 @@ fn large_faces_that_leave_the_picture_keep_their_texture() {
     }
     assert!(bad.is_empty(), "{} blurred: {:?}", bad.len(), &bad[..bad.len().min(6)]);
 }
+
+#[test]
+fn spotlights_only_light_their_cone() {
+    let mut g = gfx();
+    let mut f = floor(0);
+    // Straight down from three metres, so the edge is at about one and a half metres.
+    assert!(f.globals.add_spot(Vec3::Y * 3.0, Vec3::NEG_Y, 8.0, 0.46, Vec3::new(2.0, 0.0, 0.0)));
+    let px = g.draw(&mut f, true).unwrap().unwrap();
+    let red = |p| { let [r, green, _] = seen(&px, &f, p); r as i32 - green as i32 };
+    assert!(red(Vec3::ZERO) > 60, "{}", red(Vec3::ZERO));
+    assert!(red(Vec3::X * 2.2) < 15, "{}", red(Vec3::X * 2.2));
+    // The other kind reaches both.
+    let mut f = floor(0);
+    f.globals.add_light(Vec3::Y * 3.0, 8.0, Vec3::new(2.0, 0.0, 0.0));
+    let px = g.draw(&mut f, true).unwrap().unwrap();
+    let [r, green, _] = seen(&px, &f, Vec3::X * 2.2);
+    assert!(r > green + 40, "{r} {green}");
+}
+
+#[test]
+fn there_is_room_for_so_many_lights() {
+    let mut f = Frame::default();
+    let added = (0..30).filter(|_| f.globals.add_light(Vec3::ZERO, 1.0, Vec3::ONE)).count();
+    assert_eq!((added, f.globals.virus[3]), (24, 24.0));
+}
+
+#[test]
+fn shading_follows_the_shape() {
+    let mut g = gfx();
+    let mut look = |light: Vec3, facing: f32, highlight: f32, p: Vec3| {
+        let mut f = floor(0);
+        f.globals.add_light(light, 12.0, Vec3::splat(0.6));
+        f.globals.set_shading(facing, highlight, 60.0);
+        let px = g.draw(&mut f, true).unwrap().unwrap();
+        seen(&px, &f, p)[1] as i32
+    };
+    // A light under the floor does not reach its upper side.
+    let below = Vec3::NEG_Y * 2.0;
+    assert!(look(below, 0.0, 0.0, Vec3::ZERO) > look(below, 1.0, 0.0, Vec3::ZERO) + 30);
+    // The camera is at (0, 3, 6), so a light at (0, 3, -6) is thrown back at it from the middle.
+    let ahead = Vec3::new(0.0, 3.0, -6.0);
+    let gain = |look: &mut dyn FnMut(Vec3, f32, f32, Vec3) -> i32, p| look(ahead, 1.0, 1.0, p) - look(ahead, 1.0, 0.0, p);
+    let (middle, side) = (gain(&mut look, Vec3::ZERO), gain(&mut look, Vec3::new(3.5, 0.0, 0.0)));
+    // By the formula it adds about 27 steps.
+    assert!(middle > 18 && side < 8, "{middle} {side}");
+}
+
+#[test]
+fn bright_things_glow_but_the_interface_does_not() {
+    let mut g = gfx();
+    let mut look = |ui: bool, bright: f32, bloom: f32| {
+        let mut f = Frame::default();
+        if ui {
+            Ui { out: &mut f.ui, w: 480.0, h: 270.0 }.rect(200.0, 100.0, 40.0, 40.0, [bright, bright, bright, 1.0]);
+        } else {
+            let (x, y) = (40.0 / 480.0, 40.0 / 270.0);
+            f.solid.extend(square(Vec3::new(-x, -y, 0.5), Vec3::X * x, Vec3::NEG_Y * y, EMISSIVE, [bright, bright, bright, 1.0]));
+        }
+        f.globals.set_bloom(bloom, 0.6);
+        let px = g.draw(&mut f, true).unwrap().unwrap();
+        // Inside, a little outside, and far away.
+        (at(&px, 440, 230)[0], at(&px, 390, 230)[0], at(&px, 100, 60)[0])
+    };
+    let (inside, near, far) = look(false, 1.0, 1.0);
+    assert!(inside > 200 && near > 40 && far < 12, "{inside} {near} {far}");
+    for (ui, bright, bloom) in [(false, 1.0, 0.0), (false, 0.4, 1.0), (true, 1.0, 1.0)] {
+        let (inside, near, _) = look(ui, bright, bloom);
+        assert!(inside > 100 && near < 12, "{ui} {bright} {bloom}: {inside} {near}");
+    }
+}

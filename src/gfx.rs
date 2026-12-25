@@ -110,9 +110,51 @@ pub struct Globals {
     pub mirror: [f32; 4],
     /// How much the mirror shows, and the size of a shadow map texel in metres.
     pub shine: [f32; 4],
+    /// Where each spotlight points and the cosine of its half angle. Zero for lights that shine all round.
+    pub light_dir: [[f32; 4]; MAX_LIGHTS],
+    /// Set by `set_shading`.
+    pub gloss: [f32; 4],
+    /// Set by `set_bloom`.
+    pub bloom: [f32; 4],
 }
 
 impl Globals {
+    /// Adds a light that shines all round. False if there are `MAX_LIGHTS` already.
+    pub fn add_light(&mut self, pos: Vec3, radius: f32, color: Vec3) -> bool {
+        self.push_light(pos, radius, color, [0.0; 4])
+    }
+
+    /// Adds a spotlight. `angle` is from the middle of its cone to the edge, in radians and less than
+    /// half a turn. False if there are `MAX_LIGHTS` already.
+    pub fn add_spot(&mut self, pos: Vec3, dir: Vec3, radius: f32, angle: f32, color: Vec3) -> bool {
+        let d = dir.normalize();
+        self.push_light(pos, radius, color, [d.x, d.y, d.z, angle.cos()])
+    }
+
+    fn push_light(&mut self, pos: Vec3, radius: f32, color: Vec3, dir: [f32; 4]) -> bool {
+        let i = self.virus[3] as usize;
+        if i >= MAX_LIGHTS {
+            return false;
+        }
+        self.light_pos[i] = pos.extend(radius).into();
+        self.light_col[i] = color.extend(0.0).into();
+        self.light_dir[i] = dir;
+        self.virus[3] = (i + 1) as f32;
+        true
+    }
+
+    /// Makes lights care about the shape of things. With `facing` at 1, surfaces turned away from a light
+    /// get nothing from it, and at 0 all sides get the same. `highlight` is the strength of the bright spot
+    /// where a surface throws a light back at the camera, and a higher `sharpness` (8 to 100) makes it smaller.
+    pub fn set_shading(&mut self, facing: f32, highlight: f32, sharpness: f32) {
+        self.gloss = [facing, highlight, sharpness, 0.0];
+    }
+
+    /// Lets bright parts of the picture glow. `from` is how bright a pixel has to be, from 0 to 1.
+    pub fn set_bloom(&mut self, strength: f32, from: f32) {
+        self.bloom = [strength, from.clamp(0.0, 0.99), 0.0, 0.0];
+    }
+
     /// Lets a sun cast shadows within `radius` metres of `center`. `dir` points towards the sun, and
     /// should match the light that the vertex colours were made with. `dark` is 0 for no shadows
     /// and 1 for black ones. A smaller radius gives finer shadows.
@@ -170,6 +212,9 @@ impl Default for Globals {
             mirror_proj: Mat4::IDENTITY,
             mirror: [0.0, 1.0, 0.0, 0.0],
             shine: [0.0; 4],
+            light_dir: [[0.0; 4]; MAX_LIGHTS],
+            gloss: [0.0; 4],
+            bloom: [0.0; 4],
         }
     }
 }
@@ -249,6 +294,10 @@ struct Sized {
     mirror_color: Option<Image>,
     mirror_depth: Option<Image>,
     mirror_fb: vk::Framebuffer,
+    /// Two pictures a quarter of the size, to blur back and forth between.
+    glow: Vec<Image>,
+    glow_fbs: Vec<vk::Framebuffer>,
+    tiny: vk::Extent2D,
     out_images: Vec<vk::Image>,
     out_views: Vec<vk::ImageView>,
     out_fbs: Vec<vk::Framebuffer>,
@@ -270,6 +319,7 @@ pub struct Gfx {
     depth_format: vk::Format,
     scene_pass: vk::RenderPass,
     post_pass: vk::RenderPass,
+    glow_pass: vk::RenderPass,
     shadow_pass: vk::RenderPass,
     shadow: Option<Image>,
     shadow_fb: vk::Framebuffer,
@@ -313,6 +363,9 @@ mod pipe {
     pub const SHADOW_LEVEL: usize = 11;
     /// Without holes, so there is no need to look at the texture.
     pub const SHADOW_OPAQUE: usize = 12;
+    pub const BRIGHT: usize = 13;
+    pub const ACROSS: usize = 14;
+    pub const DOWN: usize = 15;
 }
 
 impl Gfx {
@@ -439,6 +492,7 @@ impl Gfx {
             let scene_pass = make_pass(&dev, Some(COLOR), Some(depth_format), vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?;
             let last = if surface.is_some() { vk::ImageLayout::PRESENT_SRC_KHR } else { vk::ImageLayout::TRANSFER_SRC_OPTIMAL };
             let post_pass = make_pass(&dev, Some(out_format), None, last)?;
+            let glow_pass = make_pass(&dev, Some(COLOR), None, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?;
             // Every driver can both draw to and read from these two.
             let shadow_format = if depth_format == vk::Format::D32_SFLOAT { depth_format } else { vk::Format::D16_UNORM };
             let shadow_pass = make_pass(&dev, None, Some(shadow_format), vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?;
@@ -453,6 +507,8 @@ impl Gfx {
                 bind(3, vk::DescriptorType::SAMPLED_IMAGE),
                 bind(4, vk::DescriptorType::SAMPLED_IMAGE),
                 bind(5, vk::DescriptorType::SAMPLED_IMAGE),
+                bind(6, vk::DescriptorType::SAMPLED_IMAGE),
+                bind(7, vk::DescriptorType::SAMPLED_IMAGE),
             ];
             let set_layout = dev
                 .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&binds), None)
@@ -465,7 +521,7 @@ impl Gfx {
             let sizes = [
                 vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER, descriptor_count: n },
                 vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: n },
-                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 4 * n },
+                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 6 * n },
             ];
             let desc_pool = dev
                 .create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(n).pool_sizes(&sizes), None)
@@ -481,7 +537,7 @@ impl Gfx {
                     None,
                 )
                 .map_err(err("sampler"))?;
-            let pipes = make_pipelines(&dev, pipe_layout, scene_pass, post_pass, shadow_pass)?;
+            let pipes = make_pipelines(&dev, pipe_layout, scene_pass, post_pass, shadow_pass, glow_pass)?;
 
             let mut gfx = Gfx {
                 window: surface.map(|(surface, surface_fn)| Window {
@@ -491,7 +547,7 @@ impl Gfx {
                     swapchain: vk::SwapchainKHR::null(),
                 }),
                 _entry: entry, instance, phys, mem_props, dev, queue, pool, out_format, out_linear, depth_format,
-                scene_pass, post_pass, shadow_pass, shadow: None, shadow_fb: vk::Framebuffer::null(), set_layout, pipe_layout, desc_pool, sampler, pipes,
+                scene_pass, post_pass, glow_pass, shadow_pass, shadow: None, shadow_fb: vk::Framebuffer::null(), set_layout, pipe_layout, desc_pool, sampler, pipes,
                 frames: vec![], frame_ix: 0, sized: Sized::default(), atlas: None,
                 static_vb: None, static_ib: None, chunks: Chunks::default(), solid_layers: vec![],
                 want: size, vsync, dirty: false, gpu_name,
@@ -672,7 +728,7 @@ impl Gfx {
     unsafe fn drop_sized(&mut self) {
         let _ = self.dev.device_wait_idle();
         let s = std::mem::take(&mut self.sized);
-        for fb in s.out_fbs.iter().chain([&s.scene_fb, &s.mirror_fb]) {
+        for fb in s.out_fbs.iter().chain(&s.glow_fbs).chain([&s.scene_fb, &s.mirror_fb]) {
             self.dev.destroy_framebuffer(*fb, None);
         }
         for v in s.out_views {
@@ -681,7 +737,7 @@ impl Gfx {
         for r in s.rendered {
             self.dev.destroy_semaphore(r, None);
         }
-        for i in [s.color, s.depth, s.mirror_color, s.mirror_depth, s.offscreen].into_iter().flatten() {
+        for i in [s.color, s.depth, s.mirror_color, s.mirror_depth, s.offscreen].into_iter().flatten().chain(s.glow) {
             self.free_image(i);
         }
     }
@@ -748,6 +804,17 @@ impl Gfx {
         let scene_fb = self.framebuffer(self.scene_pass, &[color.view, depth.view], small)?;
         let mirror_fb = self.framebuffer(self.scene_pass, &[mirror_color.view, mirror_depth.view], small)?;
         self.blank(self.scene_pass, mirror_fb, small, &[vk::ClearValue::default(), FAR])?;
+        let tiny = vk::Extent2D { width: small.width.div_ceil(4), height: small.height.div_ceil(4) };
+        let (mut glow, mut glow_fbs) = (vec![], vec![]);
+        for binding in [6, 7] {
+            let i = self.image(tiny.width, tiny.height, 1, 1, COLOR,
+                attach | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR, false)?;
+            let fb = self.framebuffer(self.glow_pass, &[i.view], tiny)?;
+            self.blank(self.glow_pass, fb, tiny, &[vk::ClearValue::default()])?;
+            self.write_image(binding, i.view);
+            glow.push(i);
+            glow_fbs.push(fb);
+        }
         let mut out_fbs = vec![];
         let mut rendered = vec![];
         for v in &out_views {
@@ -758,7 +825,7 @@ impl Gfx {
         self.write_image(5, mirror_color.view);
         self.sized = Sized {
             extent, small, scale, color: Some(color), depth: Some(depth), scene_fb,
-            mirror_color: Some(mirror_color), mirror_depth: Some(mirror_depth), mirror_fb,
+            mirror_color: Some(mirror_color), mirror_depth: Some(mirror_depth), mirror_fb, glow, glow_fbs, tiny,
             out_images, out_views, out_fbs, rendered, offscreen,
         };
         self.dirty = false;
@@ -1033,6 +1100,15 @@ impl Gfx {
             draw(ui);
             d.cmd_end_render_pass(cmd);
 
+            if g.bloom[0] > 0.0 {
+                for (p, to) in [(pipe::BRIGHT, 0), (pipe::ACROSS, 1), (pipe::DOWN, 0)] {
+                    begin(self.glow_pass, s.glow_fbs[to], s.tiny, &clears[..1], 0.0);
+                    bind(p);
+                    d.cmd_draw(cmd, 3, 1, 0, 0);
+                    d.cmd_end_render_pass(cmd);
+                }
+            }
+
             begin(self.post_pass, s.out_fbs[image as usize], s.extent, &clears[..1], 0.0);
             bind(pipe::POST);
             d.cmd_draw(cmd, 3, 1, 0, 0);
@@ -1116,6 +1192,7 @@ impl Drop for Gfx {
             self.dev.destroy_render_pass(self.scene_pass, None);
             self.dev.destroy_render_pass(self.post_pass, None);
             self.dev.destroy_render_pass(self.shadow_pass, None);
+            self.dev.destroy_render_pass(self.glow_pass, None);
             self.dev.destroy_command_pool(self.pool, None);
             if let Some(w) = &self.window {
                 w.swap_fn.destroy_swapchain(w.swapchain, None);
@@ -1202,7 +1279,7 @@ unsafe fn make_pass(dev: &Device, color: Option<vk::Format>, depth: Option<vk::F
 }
 
 unsafe fn make_pipelines(
-    dev: &Device, layout: vk::PipelineLayout, scene: vk::RenderPass, post: vk::RenderPass, shadow: vk::RenderPass,
+    dev: &Device, layout: vk::PipelineLayout, scene: vk::RenderPass, post: vk::RenderPass, shadow: vk::RenderPass, glow: vk::RenderPass,
 ) -> R<Vec<vk::Pipeline>> {
     let module = |bytes: &[u8]| {
         let words = ash::util::read_spv(&mut std::io::Cursor::new(bytes)).map_err(err("shader"))?;
@@ -1212,18 +1289,22 @@ unsafe fn make_pipelines(
     let post_mod = module(include_bytes!(concat!(env!("OUT_DIR"), "/post.spv")))?;
 
     let mut out = vec![];
-    for kind in 0..=pipe::SHADOW_OPAQUE {
-        let is_post = kind == pipe::POST;
+    for kind in 0..=pipe::DOWN {
+        let is_glow = kind >= pipe::BRIGHT;
+        let is_post = kind == pipe::POST || is_glow;
         let is_level = matches!(kind, pipe::LEVEL | pipe::MIRROR_LEVEL | pipe::SHADOW_LEVEL | pipe::SHADOW_OPAQUE);
         let is_solid = matches!(kind, pipe::SOLID | pipe::MIRROR_SOLID | pipe::SHADOW_SOLID) || is_level;
         let is_mirror = matches!(kind, pipe::MIRROR_SOLID..=pipe::MIRROR_LEVEL);
-        let is_shadow = kind >= pipe::SHADOW_SOLID;
+        let is_shadow = matches!(kind, pipe::SHADOW_SOLID..=pipe::SHADOW_OPAQUE);
         let m = if is_post { post_mod } else { scene_mod };
         let (vs, fs) = match kind {
             pipe::LEVEL => (c"vs_level", c"fs"),
             pipe::MIRROR_LEVEL => (c"vs_level_mirror", c"fs_mirror"),
             pipe::SHADOW_LEVEL | pipe::SHADOW_OPAQUE => (c"vs_level_shadow", c"fs_shadow"),
             pipe::SHADOW_SOLID => (c"vs_shadow", c"fs_shadow"),
+            pipe::BRIGHT => (c"vs", c"fs_bright"),
+            pipe::ACROSS => (c"vs", c"fs_across"),
+            pipe::DOWN => (c"vs", c"fs_down"),
             _ if is_mirror => (c"vs_mirror", c"fs_mirror"),
             _ => (c"vs", c"fs"),
         };
@@ -1267,9 +1348,11 @@ unsafe fn make_pipelines(
         let is_add = matches!(kind, pipe::ADD | pipe::MIRROR_ADD);
         if is_add || matches!(kind, pipe::BLEND | pipe::MIRROR_BLEND | pipe::UI) {
             let dst = if is_add { vk::BlendFactor::ONE } else { vk::BlendFactor::ONE_MINUS_SRC_ALPHA };
+            // Where the interface covers the picture, its alpha drops, which keeps the bloom off.
+            let dst_alpha = if kind == pipe::UI { vk::BlendFactor::ONE_MINUS_SRC_ALPHA } else { vk::BlendFactor::ONE };
             blend = blend.blend_enable(true)
                 .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA).dst_color_blend_factor(dst).color_blend_op(vk::BlendOp::ADD)
-                .src_alpha_blend_factor(vk::BlendFactor::ZERO).dst_alpha_blend_factor(vk::BlendFactor::ONE).alpha_blend_op(vk::BlendOp::ADD);
+                .src_alpha_blend_factor(vk::BlendFactor::ZERO).dst_alpha_blend_factor(dst_alpha).alpha_blend_op(vk::BlendOp::ADD);
         }
         let blends = [blend];
         let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(if is_shadow { &[] } else { &blends });
@@ -1278,7 +1361,7 @@ unsafe fn make_pipelines(
         let info = vk::GraphicsPipelineCreateInfo::default()
             .stages(stages).vertex_input_state(&input).input_assembly_state(&asm).viewport_state(&vp)
             .rasterization_state(&raster).multisample_state(&ms).depth_stencil_state(&depth).color_blend_state(&blend)
-            .dynamic_state(&dynamic).layout(layout).render_pass(if is_post { post } else if is_shadow { shadow } else { scene });
+            .dynamic_state(&dynamic).layout(layout).render_pass(if is_glow { glow } else if is_post { post } else if is_shadow { shadow } else { scene });
         out.push(dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None).map_err(|(_, e)| format!("pipeline {kind}: {e}"))?[0]);
     }
     dev.destroy_shader_module(scene_mod, None);

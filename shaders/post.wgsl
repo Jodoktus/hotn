@@ -18,10 +18,21 @@ struct Globals {
     // [2] tint rgb, tint amount
     // [3] output needs linear colour, brightness, scale, unused
     post: array<vec4<f32>, 4>,
+    sun_proj: mat4x4<f32>,
+    sun: vec4<f32>,
+    mirror_proj: mat4x4<f32>,
+    mirror: vec4<f32>,
+    shine: vec4<f32>,
+    light_dir: array<vec4<f32>, 24>, // where a spotlight points, cosine of its half angle. Zero for all round
+    gloss: vec4<f32>,         // how much lights care about facing, highlights, their sharpness
+    bloom: vec4<f32>,         // strength, brightness where it starts
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(3) var picture: texture_2d<f32>;
+// A quarter of the picture's width and height.
+@group(0) @binding(6) var glow: texture_2d<f32>;
+@group(0) @binding(7) var glow_across: texture_2d<f32>;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -39,6 +50,61 @@ fn fetch(p: vec2<f32>) -> vec3<f32> {
     let res = g.params.zw;
     let q = clamp(p, vec2<f32>(0.0), res - 1.0);
     return textureLoad(picture, vec2<i32>(q), 0).rgb;
+}
+
+/// What is bright enough to glow, averaged over 4x4 pixels. The interface lowers the alpha, and does not glow.
+@fragment
+fn fs_bright(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let corner = vec2<i32>(frag.xy) * 4;
+    let last = vec2<i32>(g.params.zw) - 1;
+    var sum = vec3<f32>(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let c = textureLoad(picture, min(corner + vec2<i32>(x, y), last), 0);
+            let top = max(c.r, max(c.g, c.b));
+            sum += c.rgb * c.a * max(top - g.bloom.y, 0.0) / max(top * (1.0 - g.bloom.y), 1e-3);
+        }
+    }
+    return vec4<f32>(sum / 16.0, 1.0);
+}
+
+/// Weight of a pixel `k` steps away. All thirteen add up to one.
+fn bell(k: i32) -> f32 {
+    return exp(-f32(k * k) / 12.5) * 0.1614;
+}
+
+@fragment
+fn fs_across(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let last = vec2<i32>(textureDimensions(glow)) - 1;
+    var sum = vec3<f32>(0.0);
+    for (var k = -6; k <= 6; k++) {
+        sum += textureLoad(glow, clamp(vec2<i32>(frag.xy) + vec2<i32>(k, 0), vec2<i32>(0), last), 0).rgb * bell(k);
+    }
+    return vec4<f32>(sum, 1.0);
+}
+
+@fragment
+fn fs_down(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let last = vec2<i32>(textureDimensions(glow_across)) - 1;
+    var sum = vec3<f32>(0.0);
+    for (var k = -6; k <= 6; k++) {
+        sum += textureLoad(glow_across, clamp(vec2<i32>(frag.xy) + vec2<i32>(0, k), vec2<i32>(0), last), 0).rgb * bell(k);
+    }
+    return vec4<f32>(sum, 1.0);
+}
+
+/// The glow at a pixel of the picture, blended between the four nearest.
+fn glow_at(p: vec2<f32>) -> vec3<f32> {
+    let q = clamp(p, vec2<f32>(0.0), g.params.zw - 1.0);
+    let at = (q + 0.5) / 4.0 - 0.5;
+    let i = vec2<i32>(floor(at));
+    let f = fract(at);
+    let last = vec2<i32>(textureDimensions(glow)) - 1;
+    let a = textureLoad(glow, clamp(i, vec2<i32>(0), last), 0).rgb;
+    let b = textureLoad(glow, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), last), 0).rgb;
+    let c = textureLoad(glow, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), last), 0).rgb;
+    let d = textureLoad(glow, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), last), 0).rgb;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) * textureLoad(picture, vec2<i32>(q), 0).a;
 }
 
 fn bayer(p: vec2<u32>) -> f32 {
@@ -85,6 +151,8 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         c.r = fetch(p + vec2<f32>(split, 0.0)).r;
         c.b = fetch(p - vec2<f32>(split, 0.0)).b;
     }
+
+    if g.bloom.x > 0.0 { c += glow_at(p) * g.bloom.x; }
 
     let hurt = g.post[1].z;
     let edge = distance(px / res, vec2<f32>(0.5)) * 1.4;

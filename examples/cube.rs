@@ -1,4 +1,4 @@
-//! A turning cube over a polished floor, with a shadow, a light, a glow and some text.
+//! A turning cube over a polished floor, with a shadow, a lamp, two spotlights, bloom and some text.
 //!
 //!     cargo run --release --example cube                 # in a window, Escape closes it
 //!     cargo run --release --example cube -- picture.png  # one picture, without a window
@@ -7,7 +7,7 @@
 use glam::{Mat4, Vec3, Vec4};
 use hotn::font::{self, WHITE};
 use hotn::gfx::{Frame, Gfx, EMISSIVE, MIRROR, SOFT, TEX_SIZE};
-use hotn::mesh::{sprite, Builder, Light, Ui};
+use hotn::mesh::{cone, sprite, Builder, Light, Ui};
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -47,9 +47,17 @@ fn scene(f: &mut Frame, size: (f32, f32), gpu: &str, time: f32) {
     g.cam = [eye.x, eye.y, eye.z, time];
     g.fog = [0.01, 0.015, 0.035, 0.0];
     let lamp = Vec3::new((time * 1.3).cos() * 1.8, 0.9, (time * 1.3).sin() * 1.8);
-    g.light_pos[0] = [lamp.x, lamp.y, lamp.z, 4.0];
-    g.light_col[0] = [2.0, 0.7, 0.2, 0.0];
-    g.virus[3] = 1.0; // number of lights
+    g.add_light(lamp, 4.0, Vec3::new(2.0, 0.7, 0.2));
+    // Two spotlights that sweep over the floor from behind.
+    let spots = [(-3.2, Vec3::new(0.2, 0.9, 2.2)), (3.2, Vec3::new(1.8, 0.3, 1.6))].map(|(x, color)| {
+        let from = Vec3::new(x, 2.4, -2.6);
+        (from, Vec3::new(-x * 0.35 + (time * 0.8 + x).sin(), FLOOR, 0.4) - from, color)
+    });
+    for (from, dir, color) in spots {
+        g.add_spot(from, dir, 9.0, 0.3, color * 1.5);
+    }
+    g.set_shading(0.9, 0.8, 40.0);
+    g.set_bloom(0.9, 0.55);
 
     let sun = Vec3::new(0.5, 0.8, 0.35);
     g.set_sun(sun, Vec3::ZERO, 8.0, 0.75);
@@ -65,6 +73,10 @@ fn scene(f: &mut Frame, size: (f32, f32), gpu: &str, time: f32) {
     let forward = -eye.normalize();
     let right = forward.cross(Vec3::Y).normalize();
     let up = right.cross(forward);
+    for (from, dir, color) in spots {
+        cone(&mut f.add, eye, from, dir, 5.5, 0.3, WHITE | SOFT | EMISSIVE, (color * 0.35).extend(1.0));
+        sprite(&mut f.add, right, up, from, 0.4, 0.0, HALO | SOFT | EMISSIVE, color.extend(1.0));
+    }
     sprite(&mut f.add, right, up, lamp, 0.5, 0.0, HALO | SOFT | EMISSIVE, Vec4::new(2.0, 0.8, 0.3, 1.0));
     sprite(&mut f.add, right, up, lamp, 0.05, 0.0, WHITE | SOFT | EMISSIVE, Vec4::ONE);
 

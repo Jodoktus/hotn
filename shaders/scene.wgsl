@@ -19,6 +19,9 @@ struct Globals {
     mirror_proj: mat4x4<f32>, // view_proj of the mirrored world
     mirror: vec4<f32>,        // plane: normal, offset
     shine: vec4<f32>,         // how much the mirror shows, shadow map texel in metres
+    light_dir: array<vec4<f32>, 24>, // where a spotlight points, cosine of its half angle. Zero for all round
+    gloss: vec4<f32>,         // how much lights care about facing, highlights, their sharpness
+    bloom: vec4<f32>,         // strength, brightness where it starts
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -283,14 +286,37 @@ fn shade(i: Out, eye: vec3<f32>, side: f32) -> vec4<f32> {
 
     if (i.tex & EMISSIVE) == 0u {
         var add = vec3<f32>(0.0);
+        var shiny = vec3<f32>(0.0);
+        // Smoke has no side that faces anything, and the gun's place in the world is not known.
+        let shaped = (g.gloss.x > 0.0 || g.gloss.y > 0.0) && (i.tex & (SOFT | GUN)) == 0u;
+        var normal = vec3<f32>(0.0);
+        var view = vec3<f32>(0.0);
+        if shaped {
+            normal = -normalize(cross(dx, dy) + vec3<f32>(0.0, 1e-9, 0.0));
+            view = normalize(eye - i.world);
+        }
         let n = i32(g.virus.w);
         for (var k = 0; k < n; k++) {
             let l = g.light_pos[k];
             let d = distance(l.xyz, i.world);
             let f = clamp(1.0 - d / l.w, 0.0, 1.0);
-            add += g.light_col[k].rgb * f * f;
+            if f <= 0.0 { continue; }
+            var light = g.light_col[k].rgb * f * f;
+            let to_light = (l.xyz - i.world) / max(d, 1e-4);
+            let spot = g.light_dir[k];
+            if any(spot.xyz != vec3<f32>(0.0)) {
+                light *= smoothstep(spot.w, mix(spot.w, 1.0, 0.35), -dot(to_light, spot.xyz));
+            }
+            if shaped {
+                let facing = max(dot(normal, to_light), 0.0);
+                let glint = pow(max(dot(normal, normalize(to_light + view)), 0.0), g.gloss.z);
+                shiny += light * glint * g.gloss.y * step(1e-4, facing);
+                light *= mix(1.0, facing, g.gloss.x);
+            }
+            add += light;
         }
-        col += texel.rgb * add;
+        // Dark texels are rough, so they shine less.
+        col += texel.rgb * add + shiny * (0.25 + 0.75 * texel.rgb);
     }
 
     // The infection: patches of the world are replaced by a chessboard, more as it spreads.
