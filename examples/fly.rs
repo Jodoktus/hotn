@@ -3,13 +3,15 @@
 //!     cargo run --release --example fly     # in a window
 //!     examples/web/build.sh                 # makes a page for browsers
 //!
-//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 9, Tab or the
-//! arrows at the top change the scene. In the city, the camera flies by itself until you take over, and C
-//! hands it back. F hides or shows the frame rate. On a touch screen, drag on the left half to move.
+//! WASD to walk, Space to jump, Shift to go faster, drag to look around, click or tap to throw a ball. G
+//! switches between walking and flying, where E and Q go up and down. 1 to 9, 0, Tab or the arrows at the
+//! top change the scene. In some scenes the camera moves by itself until you take over, and C hands it back.
+//! F hides or shows the frame rate. On a touch screen, drag on the left half to move.
 mod scenes;
 use glam::{Vec2, Vec3};
 use hotn::gfx::{Frame, Gfx};
 use hotn::mesh::Ui;
+use scenes::play::Game;
 use scenes::{city, walk, Shot, SCENES};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -26,6 +28,7 @@ type Ready = Result<Gfx, String>;
 struct Finger {
     start: Vec2,
     now: Vec2,
+    since: Instant,
     moves: bool,
 }
 
@@ -66,6 +69,8 @@ struct Fly {
     scene: usize,
     /// Whether the scene's fixed parts are on the graphics card.
     loaded: bool,
+    /// What can bump into something, once the scene is there.
+    game: Option<Game>,
     eye: Vec3,
     yaw: f32,
     pitch: f32,
@@ -73,6 +78,8 @@ struct Fly {
     keys: HashSet<KeyCode>,
     mouse: Vec2,
     dragging: bool,
+    /// How far the mouse went since the button went down. A click does not go far.
+    dragged: f32,
     fingers: HashMap<u64, Finger>,
     /// Looks around by itself until someone takes over.
     idle: bool,
@@ -88,8 +95,8 @@ struct Fly {
 impl Fly {
     fn new(proxy: EventLoopProxy<Ready>, scene: usize) -> Fly {
         let mut f = Fly {
-            gfx: None, window: None, proxy, scene: 0, loaded: false, eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0, roll: 0.0,
-            keys: HashSet::new(), mouse: Vec2::ZERO, dragging: false, fingers: HashMap::new(), idle: true,
+            gfx: None, window: None, proxy, scene: 0, loaded: false, game: None, eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0, roll: 0.0,
+            keys: HashSet::new(), mouse: Vec2::ZERO, dragging: false, dragged: 0.0, fingers: HashMap::new(), idle: true,
             start: Instant::now(), flight: Instant::now(), last: Instant::now(), rate: Rate::default(), show_rate: true, error: None,
         };
         f.go_to(scene);
@@ -102,6 +109,7 @@ impl Fly {
         let d = (at - eye).normalize();
         (self.eye, self.yaw, self.pitch) = (eye, d.x.atan2(-d.z), d.y.asin());
         (self.loaded, self.idle, self.roll, self.flight) = (false, true, 0.0, Instant::now());
+        self.game = None;
     }
 
     fn in_city(&self) -> bool {
@@ -137,7 +145,23 @@ impl Fly {
         let by = by / self.extent().y * 2.2;
         self.yaw -= by.x;
         self.pitch = (self.pitch + by.y).clamp(-1.5, 1.5);
-        self.idle = false;
+        self.take_over();
+    }
+
+    fn take_over(&mut self) {
+        if let (true, Some(game)) = (self.idle, &mut self.game) {
+            self.idle = false;
+            // The city begins high up in the air.
+            game.enter(self.eye, SCENES[self.scene].0 == "city");
+        }
+    }
+
+    fn throw(&mut self) {
+        self.take_over();
+        let ahead = self.ahead();
+        if let Some(game) = &mut self.game {
+            game.throw(ahead);
+        }
     }
 
     /// A click or tap. True if it hit one of the arrows at the top.
@@ -168,20 +192,35 @@ impl Fly {
             let push = ((f.now - f.start) / height * 7.0).clamp_length_max(1.0);
             go += Vec3::new(push.x, 0.0, -push.y);
         }
-        if go == Vec3::ZERO {
+        let fast = on(&[KeyCode::ShiftLeft, KeyCode::ShiftRight]) > 0.0;
+        if go != Vec3::ZERO {
+            self.take_over();
+        }
+        let (city, ahead, right) = (self.in_city(), self.ahead(), Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin()));
+        let Some(game) = &mut self.game else { return };
+        if !self.idle {
+            let speed = match (game.flying, fast) {
+                (true, true) => 12.0,
+                (_, true) => 7.0,
+                _ => 4.0,
+            } * if city && game.flying { 4.0 } else { 1.0 };
+            // Whoever walks does not get slower by looking down.
+            let ahead = if game.flying { ahead } else { Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos()) };
+            let along = (right * go.x + ahead * go.z + if game.flying { Vec3::Y * go.y } else { Vec3::ZERO }).clamp_length_max(1.0) * speed;
+            game.go(if game.flying { along } else { along.with_y(go.y) });
+        }
+        game.step(seconds);
+        if self.idle {
             return;
         }
-        self.idle = false;
-        let speed = if on(&[KeyCode::ShiftLeft, KeyCode::ShiftRight]) > 0.0 { 12.0 } else { 4.0 } * if self.in_city() { 4.0 } else { 1.0 };
-        let (ahead, right) = (self.ahead(), Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin()));
-        self.eye += (right * go.x + Vec3::Y * go.y + ahead * go.z).clamp_length_max(1.0) * speed * seconds;
-        // Above the ground, and not lost in the fog.
-        let (low, high) = if self.in_city() {
-            (Vec3::new(-370.0, 0.8, -370.0), Vec3::new(370.0, 220.0, 370.0))
-        } else {
-            (Vec3::new(-50.0, 0.3, -60.0), Vec3::new(50.0, 25.0, 40.0))
-        };
-        self.eye = self.eye.clamp(low, high);
+        // Not lost in the fog, and not below the ground.
+        let far = if city { Vec3::new(370.0, 220.0, 370.0) } else { Vec3::new(50.0, 25.0, 60.0) };
+        let b = &mut game.world.bodies[0];
+        b.pos = b.pos.clamp(-far, far);
+        if b.foot().y < -8.0 {
+            game.enter(SCENES[self.scene].1, game.flying);
+        }
+        self.eye = game.eye();
     }
 
     fn ahead(&self) -> Vec3 {
@@ -214,12 +253,16 @@ impl Fly {
             // Minimised. Drawing finds out when that is over.
             return gfx.draw(&mut Frame::default(), false).map(|_| ());
         }
-        let (name, _, _, scene) = SCENES[self.scene];
+        let (name, start, _, scene) = SCENES[self.scene];
         let mut s = scene(&Shot { size: (w, h), time, eye: self.eye, ahead, roll: self.roll, moving_only: self.loaded });
         if !self.loaded {
-            let (vertices, indices) = s.level();
-            gfx.set_static(&vertices, &indices)?;
+            let level = s.level();
+            gfx.set_static(&level.0, &level.1)?;
             self.loaded = true;
+            self.game = Some(Game::new(name, start, &level));
+        }
+        if let Some(game) = &mut self.game {
+            game.draw(&mut s);
         }
         s.frame.level.push((0, u32::MAX));
         let mut ui = Ui { out: &mut s.frame.ui, w, h };
@@ -258,7 +301,8 @@ impl Fly {
             }
         }
         if self.idle && w > 350.0 && (guide.is_none() || self.flight.elapsed().as_secs_f32() < 6.0) {
-            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-9 for the scene, f for fps");
+            ui.center(h - 30.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, click to throw a ball");
+            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "space to jump, g to fly, 0-9 for the scene");
         }
         gfx.draw(&mut s.frame, false)?;
         self.rate.work += now.elapsed().as_secs_f32();
@@ -349,14 +393,21 @@ impl ApplicationHandler<Ready> for Fly {
                 if !self.keys.insert(key) {
                     return;
                 }
-                const DIGITS: [KeyCode; 9] = [
+                const DIGITS: [KeyCode; 10] = [
                     KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7,
-                    KeyCode::Digit8, KeyCode::Digit9,
+                    KeyCode::Digit8, KeyCode::Digit9, KeyCode::Digit0,
                 ];
                 match key {
                     KeyCode::Escape if cfg!(not(target_arch = "wasm32")) => el.exit(),
                     KeyCode::Tab => self.go_to(self.scene + 1),
                     KeyCode::KeyC if self.guide(0.0).is_some() => self.go_to(self.scene),
+                    KeyCode::KeyG => {
+                        self.take_over();
+                        let eye = self.eye;
+                        if let Some(game) = &mut self.game {
+                            game.enter(eye, !game.flying);
+                        }
+                    }
                     KeyCode::KeyF => self.show_rate = !self.show_rate,
                     _ => if let Some(i) = DIGITS.iter().position(|d| *d == key) {
                         self.go_to(i);
@@ -369,11 +420,16 @@ impl ApplicationHandler<Ready> for Fly {
                 self.dragging = false;
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                self.dragging = state == ElementState::Pressed && !self.press(self.mouse);
+                if state == ElementState::Pressed {
+                    (self.dragging, self.dragged) = (!self.press(self.mouse), 0.0);
+                } else if std::mem::take(&mut self.dragging) && self.dragged < self.extent().y * 0.01 {
+                    self.throw();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let now = Vec2::new(position.x as f32, position.y as f32);
                 if self.dragging {
+                    self.dragged += now.distance(self.mouse);
                     self.look(now - self.mouse);
                 }
                 self.mouse = now;
@@ -383,7 +439,7 @@ impl ApplicationHandler<Ready> for Fly {
                 match t.phase {
                     TouchPhase::Started => if !self.press(now) {
                         let moves = now.x < self.extent().x / 2.0;
-                        self.fingers.insert(t.id, Finger { start: now, now, moves });
+                        self.fingers.insert(t.id, Finger { start: now, now, since: Instant::now(), moves });
                     },
                     TouchPhase::Moved => if let Some(f) = self.fingers.get_mut(&t.id) {
                         let by = now - f.now;
@@ -392,7 +448,12 @@ impl ApplicationHandler<Ready> for Fly {
                             self.look(by);
                         }
                     },
-                    TouchPhase::Ended | TouchPhase::Cancelled => { self.fingers.remove(&t.id); }
+                    TouchPhase::Ended => if let Some(f) = self.fingers.remove(&t.id) {
+                        if f.since.elapsed().as_secs_f32() < 0.3 && f.start.distance(now) < self.extent().y * 0.02 {
+                            self.throw();
+                        }
+                    },
+                    TouchPhase::Cancelled => { self.fingers.remove(&t.id); }
                 }
             }
             WindowEvent::RedrawRequested => {

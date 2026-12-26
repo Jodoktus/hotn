@@ -1,9 +1,10 @@
-//! Eight small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
+//! Nine small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
 //!
 //!     cargo run --release --example gallery -- pictures  # the folder to save them in
 mod scenes;
 use hotn::gfx::Gfx;
 use hotn::mesh::Ui;
+use scenes::play::Game;
 use scenes::{Shot, SCENES};
 
 const SIZE: (u32, u32) = (1920, 1080);
@@ -16,10 +17,16 @@ fn main() -> Result<(), String> {
     gfx.set_textures(&scenes::textures())?;
     let size = gfx.small_size();
     for (name, eye, at, scene) in SCENES {
-        let mut s = scene(&Shot { size, time: 3.0, eye, ahead: (at - eye).normalize(), roll: 0.0, moving_only: false });
-        let (vertices, indices) = s.level();
-        gfx.set_static(&vertices, &indices)?;
-        s.frame.level.push((0, indices.len() as u32));
+        let shot = Shot { size, time: 3.0, eye, ahead: (at - eye).normalize(), roll: 0.0, moving_only: false };
+        let mut s = scene(&shot);
+        let level = s.level();
+        gfx.set_static(&level.0, &level.1)?;
+        if name == "play" {
+            let mut game = Game::new(name, eye, &level);
+            game.run(&shot, 9.0);
+            game.draw(&mut s);
+        }
+        s.frame.level.push((0, level.1.len() as u32));
         Ui { out: &mut s.frame.ui, w: size.0, h: size.1 }.label(8.0, size.1 - 16.0, 1.0, [0.9, 0.9, 0.9, 1.0], name);
         let rgba = gfx.draw(&mut s.frame, true)?.ok_or("no picture")?;
         let path = format!("{folder}/{name}.png");

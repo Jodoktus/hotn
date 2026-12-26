@@ -10,6 +10,7 @@ How to feed hotn, in detail. For a first look, see the [README](../README.md); f
 - [Speed](#speed)
 - [`Globals`](#globals)
 - [Infection and ruin](#infection-and-ruin)
+- [Collision](#collision)
 - [In a browser](#in-a-browser)
 - [Source files](#source-files)
 
@@ -151,6 +152,36 @@ It comes from the game Breakpoint, where hotn began, and so do the names. All of
 A `LevelVertex` has a life: it is drawn from one level of ruin up to another, so one mesh can hold a place
 both whole and ruined. For a plain mesh, use a life of `[0.0, 9.0]` and a `turn` of `9.0`.
 
+## Collision
+
+`hotn::collide` keeps things from passing through each other. It takes the triangles you draw anyway, so nothing has to
+be marked as solid:
+
+```rust
+let mut world = World::new(&vertices, &indices);   // the same lists as for set_static
+world.bodies.push(Body::player(vec3(0.0, 0.0, 5.0))); // where the feet are
+world.bodies.push(Body::ball(vec3(0.0, 4.0, 0.0), 0.3));
+
+// Every frame:
+let me = &mut world.bodies[0];
+(me.speed.x, me.speed.z) = (walk.x, walk.z);
+if jump && me.grounded {
+    me.speed.y = 4.8;
+}
+world.set_moving(&frame.solid); // cars, doors, lifts: before the bodies themselves are added to the list
+world.step(seconds);
+```
+
+- A `Body` is a ball or an upright capsule. Players climb steps up to `climb`, stand still on gentle slopes and slide
+  along walls. Balls roll, bounce, and turn by themselves: draw them with `turn`.
+- Fast bodies move in small steps, so they do not jump through thin walls. A *moving* thing that travels more than a
+  body's radius in one frame can still end up around it.
+- Everything in the level mesh is solid, also parts that have fallen to ruin. Leave out of the lists for `World` what
+  people should walk through.
+- What moves pushes bodies out of its way, but does not carry along whoever stands on it, except up and down.
+- `is_free` tells whether there is room for a body, for one before you put something new there.
+- Boxes do not tumble. Everything that moves freely is round.
+
 ## In a browser
 
 Build for `wasm32-unknown-unknown`, and the same crate draws on a canvas, with WebGPU, or with WebGL 2 where that is
@@ -177,6 +208,7 @@ let mut gfx = hotn::gfx::Gfx::for_canvas(canvas, (width, height)).await?; // a w
 | `src/web.rs` | `Gfx` in browsers, on WebGPU or WebGL 2 |
 | `src/cull.rs` | Finds the parts of the level that a picture can show |
 | `src/mesh.rs` | Builds triangles: `Builder` (boxes, turned shapes), `sprite`, `beam`, `cone`, and `Ui` (rectangles, text) |
+| `src/collide.rs` | Keeps players and balls from passing through things |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
 | `shaders/scene.wgsl` | Everything in the scene and the interface |
 | `shaders/post.wgsl` | Scaling, dithering and screen effects |

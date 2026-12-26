@@ -16,12 +16,15 @@
 
 ![Someone in a yellow raincoat walks across a square at night](docs/images/walk.png)
 
+![A sunny yard with striped balls, coloured stairs, slopes and a turning arm](docs/images/play.png)
+
 ## What it does
 
 - **Old look:** big square pixels, 15-bit colour with dithering, scanlines, tearing and other screen damage
 - **New light:** point lights, spotlights with visible beams, highlights, bloom and sun shadows
 - **Reflections:** a mirror plane for polished floors, water and puddles
 - **Weather and decay:** fog, settled snow, and levels that fall to ruin
+- **Collision:** players and balls that do not pass through the level, moving things or each other
 - **Two backends, one API:** Vulkan 1.0 on the desktop, WebGPU or WebGL 2 in browsers
 - **Easy to build:** no Vulkan SDK needed, cargo compiles the shaders
 
@@ -35,15 +38,17 @@ cd hotn
 cargo run --release --example fly
 ```
 
-This flies through the scenes above. WASD moves, dragging looks around, 1 to 9 change the scene, and F hides the frame rate.
+This flies through the scenes above. WASD walks, Space jumps, dragging looks around, and a click or
+tap throws a ball. G switches between walking and flying, the number keys change the scene, and F hides the frame rate.
 
 For the big one, start with `cargo run --release --example fly city`: a minute-long flight through a night city with a river,
 traffic, trains and an airship. Take over whenever you like, and press C to hand the camera back.
 For falling code that spells words, use `fly rain` instead, and `fly walk` for a walk in the rain.
+`fly play` is a yard full of balls, stairs and slopes to try the collision.
 
 | Example | What it does |
 |---|---|
-| `fly` | Fly through eight scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
+| `fly` | Walk or fly through nine scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
 | `cube` | The smallest complete program, a good place to start reading |
 | `gallery -- pictures` | Saves all scenes as pictures in the folder `pictures` |
 | `bench` | Measures milliseconds per frame |
@@ -68,7 +73,7 @@ loop {
 }
 ```
 
-[The guide](docs/GUIDE.md) covers the rest: textures, lights, shadows, mirrors, browsers and speed.
+[The guide](docs/GUIDE.md) covers the rest: textures, lights, shadows, mirrors, collision, browsers and speed.
 
 ## Good to know
 
