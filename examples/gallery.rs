@@ -1,4 +1,4 @@
-//! Six small scenes that show what the renderer can do, saved as pictures. Needs no window.
+//! Six small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
 //!
 //!     cargo run --release --example gallery -- pictures  # the folder to save them in
 mod scenes;
@@ -16,7 +16,7 @@ fn main() -> Result<(), String> {
     gfx.set_textures(&scenes::textures())?;
     let size = gfx.small_size();
     for (name, eye, at, scene) in SCENES {
-        let mut s = scene(&Shot { size, time: 3.0, eye, ahead: (at - eye).normalize(), moving_only: false });
+        let mut s = scene(&Shot { size, time: 3.0, eye, ahead: (at - eye).normalize(), roll: 0.0, moving_only: false });
         let (vertices, indices) = s.level();
         gfx.set_static(&vertices, &indices)?;
         s.frame.level.push((0, indices.len() as u32));

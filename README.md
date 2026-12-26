@@ -2,12 +2,13 @@
 
 **Hack old things new.** A small 3D renderer in Rust that looks like an old console and runs on Vulkan, or in a browser.
 
-![A street at night, with neon signs and lit windows mirrored in the wet road](docs/images/street.png)
+![A city at night, with lit towers, traffic and wet streets](docs/images/city.png)
 
 | | |
 |---|---|
 | ![A temple in low sun, with long shadows](docs/images/temple.png) | ![A stage with coloured spotlights](docs/images/stage.png) |
-| ![A cabin in the snow at night](docs/images/snow.png) | ![Glowing cubes over dark water](docs/images/neon.png) |
+| ![A cabin in the snow at night](docs/images/snow.png) | ![A street at night, with neon signs and lit windows mirrored in the wet road](docs/images/street.png) |
+| ![Glowing cubes over dark water](docs/images/neon.png) | ![A hall that turns into a green and black chessboard](docs/images/infection.png) |
 
 ## What it does
 
@@ -28,13 +29,16 @@ cd hotn
 cargo run --release --example fly
 ```
 
-This flies through the scenes above. WASD moves, dragging looks around, 1 to 6 change the scene, and F hides the frame rate.
+This flies through the scenes above. WASD moves, dragging looks around, 1 to 7 change the scene, and F hides the frame rate.
+
+For the big one, start with `cargo run --release --example fly city`: a minute-long flight through a night city with a river,
+traffic, trains and an airship. Take over whenever you like, and press C to hand the camera back.
 
 | Example | What it does |
 |---|---|
-| `fly` | Fly through six scenes. `examples/web/build.sh` turns it into a page for browsers |
+| `fly` | Fly through six scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
 | `cube` | The smallest complete program, a good place to start reading |
-| `gallery -- pictures` | Saves the six scenes as pictures in the folder `pictures` |
+| `gallery -- pictures` | Saves all scenes as pictures in the folder `pictures` |
 | `bench` | Measures milliseconds per frame |
 
 ## Use it

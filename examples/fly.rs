@@ -3,14 +3,14 @@
 //!     cargo run --release --example fly     # in a window
 //!     examples/web/build.sh                 # makes a page for browsers
 //!
-//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 6, Tab or the
-//! arrows at the top change the scene. F hides or shows the frame rate. On a touch screen, drag on the left
-//! half to move.
+//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 7, Tab or the
+//! arrows at the top change the scene. In the city, the camera flies by itself until you take over, and C
+//! hands it back. F hides or shows the frame rate. On a touch screen, drag on the left half to move.
 mod scenes;
 use glam::{Vec2, Vec3};
 use hotn::gfx::{Frame, Gfx};
 use hotn::mesh::Ui;
-use scenes::{Shot, SCENES};
+use scenes::{city, Shot, SCENES};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use web_time::Instant;
@@ -69,6 +69,7 @@ struct Fly {
     eye: Vec3,
     yaw: f32,
     pitch: f32,
+    roll: f32,
     keys: HashSet<KeyCode>,
     mouse: Vec2,
     dragging: bool,
@@ -76,6 +77,8 @@ struct Fly {
     /// Looks around by itself until someone takes over.
     idle: bool,
     start: Instant,
+    /// When the flight through the city began.
+    flight: Instant,
     last: Instant,
     rate: Rate,
     show_rate: bool,
@@ -85,9 +88,9 @@ struct Fly {
 impl Fly {
     fn new(proxy: EventLoopProxy<Ready>, scene: usize) -> Fly {
         let mut f = Fly {
-            gfx: None, window: None, proxy, scene: 0, loaded: false, eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0,
+            gfx: None, window: None, proxy, scene: 0, loaded: false, eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0, roll: 0.0,
             keys: HashSet::new(), mouse: Vec2::ZERO, dragging: false, fingers: HashMap::new(), idle: true,
-            start: Instant::now(), last: Instant::now(), rate: Rate::default(), show_rate: true, error: None,
+            start: Instant::now(), flight: Instant::now(), last: Instant::now(), rate: Rate::default(), show_rate: true, error: None,
         };
         f.go_to(scene);
         f
@@ -98,7 +101,11 @@ impl Fly {
         let (_, eye, at, _) = SCENES[self.scene];
         let d = (at - eye).normalize();
         (self.eye, self.yaw, self.pitch) = (eye, d.x.atan2(-d.z), d.y.asin());
-        (self.loaded, self.idle) = (false, true);
+        (self.loaded, self.idle, self.roll, self.flight) = (false, true, 0.0, Instant::now());
+    }
+
+    fn in_city(&self) -> bool {
+        SCENES[self.scene].0 == "city"
     }
 
     /// Width and height of the window, in the pixels that the mouse and fingers are measured in.
@@ -156,11 +163,16 @@ impl Fly {
             return;
         }
         self.idle = false;
-        let speed = if on(&[KeyCode::ShiftLeft, KeyCode::ShiftRight]) > 0.0 { 12.0 } else { 4.0 };
+        let speed = if on(&[KeyCode::ShiftLeft, KeyCode::ShiftRight]) > 0.0 { 12.0 } else { 4.0 } * if self.in_city() { 4.0 } else { 1.0 };
         let (ahead, right) = (self.ahead(), Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin()));
         self.eye += (right * go.x + Vec3::Y * go.y + ahead * go.z).clamp_length_max(1.0) * speed * seconds;
         // Above the ground, and not lost in the fog.
-        self.eye = self.eye.clamp(Vec3::new(-50.0, 0.3, -60.0), Vec3::new(50.0, 25.0, 40.0));
+        let (low, high) = if self.in_city() {
+            (Vec3::new(-370.0, 0.8, -370.0), Vec3::new(370.0, 220.0, 370.0))
+        } else {
+            (Vec3::new(-50.0, 0.3, -60.0), Vec3::new(50.0, 25.0, 40.0))
+        };
+        self.eye = self.eye.clamp(low, high);
     }
 
     fn ahead(&self) -> Vec3 {
@@ -176,8 +188,15 @@ impl Fly {
         let seconds = seconds.min(0.1);
         self.walk(seconds);
         let time = self.start.elapsed().as_secs_f32();
-        if self.idle {
-            self.yaw += (time * 0.4).cos() * 0.05 * seconds;
+        if self.idle && self.in_city() {
+            let (eye, d, roll) = city::flight(now.duration_since(self.flight).as_secs_f32());
+            (self.eye, self.yaw, self.pitch, self.roll) = (eye, d.x.atan2(-d.z), d.y.asin(), roll);
+        } else {
+            // Whoever takes over in a curve gets a level camera soon.
+            self.roll *= (-4.0 * seconds).exp();
+            if self.idle {
+                self.yaw += (time * 0.4).cos() * 0.05 * seconds;
+            }
         }
         let ahead = self.ahead();
         let Some(gfx) = &mut self.gfx else { return Ok(()) };
@@ -187,7 +206,7 @@ impl Fly {
             return gfx.draw(&mut Frame::default(), false).map(|_| ());
         }
         let (name, _, _, scene) = SCENES[self.scene];
-        let mut s = scene(&Shot { size: (w, h), time, eye: self.eye, ahead, moving_only: self.loaded });
+        let mut s = scene(&Shot { size: (w, h), time, eye: self.eye, ahead, roll: self.roll, moving_only: self.loaded });
         if !self.loaded {
             let (vertices, indices) = s.level();
             gfx.set_static(&vertices, &indices)?;
@@ -229,8 +248,9 @@ impl Fly {
                 ui.label(8.0, y + i as f32 * 11.0, 1.0, color, line);
             }
         }
-        if self.idle && w > 350.0 {
-            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-6 for the scene, f for fps");
+        // In the city it would be in the way of the whole flight.
+        if self.idle && w > 350.0 && (SCENES[self.scene].0 != "city" || self.flight.elapsed().as_secs_f32() < 6.0) {
+            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-7 for the scene, f for fps");
         }
         gfx.draw(&mut s.frame, false)?;
         self.rate.work += now.elapsed().as_secs_f32();
@@ -244,7 +264,7 @@ impl Fly {
         #[cfg(target_arch = "wasm32")]
         gfx.set_stretched(true);
         self.gfx = Some(gfx);
-        (self.start, self.last) = (Instant::now(), Instant::now());
+        (self.start, self.flight, self.last) = (Instant::now(), Instant::now(), Instant::now());
         tell("");
         Ok(())
     }
@@ -321,11 +341,13 @@ impl ApplicationHandler<Ready> for Fly {
                 if !self.keys.insert(key) {
                     return;
                 }
-                const DIGITS: [KeyCode; 6] =
-                    [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+                const DIGITS: [KeyCode; 7] = [
+                    KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7,
+                ];
                 match key {
                     KeyCode::Escape if cfg!(not(target_arch = "wasm32")) => el.exit(),
                     KeyCode::Tab => self.go_to(self.scene + 1),
+                    KeyCode::KeyC if self.in_city() => self.go_to(self.scene),
                     KeyCode::KeyF => self.show_rate = !self.show_rate,
                     _ => if let Some(i) = DIGITS.iter().position(|d| *d == key) {
                         self.go_to(i);

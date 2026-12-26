@@ -4,7 +4,6 @@
 use crate::cull::{Chunks, Plan};
 use crate::gfx::*;
 use web_sys::HtmlCanvasElement;
-use wgpu::util::DeviceExt;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -298,7 +297,17 @@ impl Gfx {
     pub fn set_static(&mut self, vertices: &[LevelVertex], indices: &[u32]) -> R<()> {
         self.chunks = Chunks::new(vertices, indices);
         self.chunks.set_layers(&self.solid_layers);
-        let upload = |contents, usage| self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage });
+        let upload = |contents: &[u8], usage| {
+            let usage = usage | wgpu::BufferUsages::COPY_DST;
+            let desc = wgpu::BufferDescriptor { label: None, size: contents.len() as u64, usage, mapped_at_creation: false };
+            let buffer = self.dev.create_buffer(&desc);
+            // In parts, because browsers can refuse to take many megabytes at once.
+            const PART: usize = 1 << 20;
+            for (i, part) in contents.chunks(PART).enumerate() {
+                self.queue.write_buffer(&buffer, (i * PART) as u64, part);
+            }
+            buffer
+        };
         self.level = (!indices.is_empty() && !vertices.is_empty())
             .then(|| (upload(bytes(vertices), wgpu::BufferUsages::VERTEX), upload(bytes(indices), wgpu::BufferUsages::INDEX)));
         Ok(())

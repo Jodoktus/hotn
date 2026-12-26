@@ -1,5 +1,7 @@
-//! Six small scenes, for the examples `gallery` and `fly`. They move with the time.
-use glam::{Mat4, Vec2, Vec3, Vec4};
+//! Six small scenes and a city, for the examples `gallery` and `fly`. They move with the time.
+#[allow(dead_code)]
+pub mod city;
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use hotn::font::{self, WHITE};
 use hotn::gfx::{Frame, LevelVertex, Vertex, EMISSIVE, MIRROR, SKY, SOFT, TEX_SIZE, WORLD};
 use hotn::mesh::{cone, sprite, Builder, Light};
@@ -58,6 +60,7 @@ pub fn textures() -> Vec<Vec<u8>> {
         let v = (1.0 - Vec2::new(x as f32 - mid, y as f32 - mid).length() / mid).max(0.0);
         [255, 255, 255, (v * v * 255.0) as u8]
     }));
+    all.extend(city::textures());
     all
 }
 
@@ -69,18 +72,21 @@ pub struct Shot {
     pub time: f32,
     pub eye: Vec3,
     pub ahead: Vec3,
+    /// How far the camera leans to the side, in radians.
+    pub roll: f32,
     /// Leaves out what never moves, when that is on the graphics card already.
     pub moving_only: bool,
 }
 
 /// Name, where the camera starts, what it looks at.
-pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 6] = [
+pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 7] = [
     ("street", v(0.6, 1.7, 9.0), v(-0.3, 2.1, -6.0), street),
     ("temple", v(5.2, 2.0, 9.5), v(-1.4, 2.4, -3.0), temple),
     ("stage", v(0.0, 2.2, 9.5), v(0.0, 2.3, 0.0), stage),
     ("snow", v(6.5, 2.4, 10.0), v(-0.4, 1.7, 0.0), snow),
     ("infection", v(-1.0, 1.7, 8.0), v(0.5, 1.6, -4.0), infection),
     ("neon", v(0.0, 2.6, 11.0), v(0.0, 1.9, 0.0), neon),
+    ("city", v(-76.0, 84.0, 172.0), v(-4.0, 58.0, 24.0), city::draw),
 ];
 
 pub struct Scene {
@@ -98,21 +104,23 @@ pub struct Scene {
 impl Scene {
     fn new(shot: &Shot, lens: f32, light: Light, fog: Vec3, far: f32) -> Scene {
         let mut frame = Frame::default();
+        let right = shot.ahead.cross(Vec3::Y).normalize();
+        let right = Quat::from_axis_angle(shot.ahead, shot.roll) * right;
+        let up = right.cross(shot.ahead);
         let g = &mut frame.globals;
         let wide = shot.size.0 / shot.size.1;
         // On an upright phone, look further up and down instead of losing the sides.
         let lens = 2.0 * ((lens * 0.5).tan() * (1.1 / wide).max(1.0)).atan();
         // Vulkan's Y points down, so the projection has to be flipped.
         g.view_proj = Mat4::from_scale(v(1.0, -1.0, 1.0))
-            * Mat4::perspective_rh(lens, wide, 0.06, 500.0) * Mat4::look_to_rh(shot.eye, shot.ahead, Vec3::Y);
+            * Mat4::perspective_rh(lens, wide, 0.06, 500.0) * Mat4::look_to_rh(shot.eye, shot.ahead, up);
         g.cam = shot.eye.extend(shot.time).into();
         g.fog = fog.extend(0.0).into();
         g.params[0] = far * 0.2;
         g.params[1] = far;
-        let right = shot.ahead.cross(Vec3::Y).normalize();
         Scene {
             frame, mesh: vec![], moving_only: shot.moving_only, light, time: shot.time,
-            eye: shot.eye, right, up: right.cross(shot.ahead),
+            eye: shot.eye, right, up,
         }
     }
 
