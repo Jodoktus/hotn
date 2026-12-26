@@ -15,6 +15,14 @@
 </head>
 <body>
 <div id="message" role="status">Loading</div>
+<script>
+// For the counter in the corner: the card that WebGPU uses, if this browser has WebGPU.
+navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).then(a => {
+  if (!a) return;
+  const i = a.info ?? {}, software = i.isFallbackAdapter || a.isFallbackAdapter;
+  document.documentElement.dataset.card = [software && 'software', i.description || i.device, i.vendor, i.architecture].filter(Boolean).join(' ');
+}).catch(() => {});
+</script>
 <script>/*GLUE*/</script>
 <script type="module">
 const say = text => document.getElementById("message").textContent = text;

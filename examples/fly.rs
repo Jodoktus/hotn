@@ -35,8 +35,10 @@ struct Rate {
     frames: u32,
     seconds: f32,
     slowest: f32,
-    /// Frames per second, and the longest wait for one in milliseconds.
-    shown: Option<(f32, f32)>,
+    /// Seconds that this program itself was busy, without the graphics card.
+    work: f32,
+    /// Frames per second, the longest wait for one, and the usual work for one. Both in milliseconds.
+    shown: Option<[f32; 3]>,
 }
 
 impl Rate {
@@ -50,7 +52,7 @@ impl Rate {
         self.seconds += seconds;
         self.slowest = self.slowest.max(seconds);
         if self.seconds >= 0.5 {
-            let shown = Some((self.frames as f32 / self.seconds, self.slowest * 1000.0));
+            let shown = Some([self.frames as f32 / self.seconds, self.slowest * 1000.0, self.work * 1000.0 / self.frames as f32]);
             *self = Rate { shown, ..Rate::default() };
         }
     }
@@ -196,23 +198,43 @@ impl Fly {
         ui.center(10.0, 1.0, [1.0, 0.85, 0.5, 1.0], name);
         ui.label(w / 2.0 - 50.0, 10.0, 1.0, [1.0; 4], "<");
         ui.label(w / 2.0 + 45.0, 10.0, 1.0, [1.0; 4], ">");
-        if let (true, Some((fps, slowest))) = (self.show_rate, self.rate.shown) {
+        if let (true, Some([fps, slowest, work])) = (self.show_rate, self.rate.shown) {
             // Below the name where there is no room beside it.
             let y = if w > 300.0 { 10.0 } else { 26.0 };
-            // What follows is about the driver, and long.
-            let gpu = gfx.gpu_name.split(['(', ',']).next().unwrap_or("").trim();
-            let lines = [format!("{fps:.0} fps"), format!("slowest {slowest:.1} ms"), gpu.to_string()];
+            // In browsers this is WebGPU or WebGL, a comma, and what the browser says about the card.
+            let web = cfg!(target_arch = "wasm32");
+            let (gpu, card) = gfx.gpu_name.split_once(',').filter(|_| web).unwrap_or((&gfx.gpu_name, ""));
+            let card = if card.is_empty() { page_card() } else { card.trim().to_string() };
+            let software = ["swiftshader", "llvmpipe", "softpipe", "software", "basic render"];
+            let slow = software.iter().any(|s| format!("{gpu} {card}").to_lowercase().contains(s));
+            // Chrome puts the name second: "ANGLE (maker, name, driver)".
+            let card = card.strip_prefix("ANGLE (").and_then(|c| c.split(", ").nth(1)).unwrap_or(&card);
+            let room = if w > 300.0 { w / 2.0 - 70.0 } else { w - 20.0 };
+            let short = |s: &str| s.chars().take((room / 6.0) as usize).collect::<String>();
+            // In a window, this would include the wait for the card and the screen.
+            let own = if web { format!("own work {work:.1} ms") } else { String::new() };
+            let mut lines = vec![format!("{fps:.0} fps"), format!("slowest {slowest:.1} ms"), own, short(gpu), short(card)];
+            if slow {
+                lines.push("no graphics card".into());
+            }
+            lines.retain(|l| !l.is_empty());
             let wide = lines.iter().map(|l| Ui::text_width(l, 1.0)).fold(0.0, f32::max);
-            ui.rect(4.0, y - 4.0, wide + 8.0, 37.0, [0.0, 0.0, 0.0, 0.6]);
+            ui.rect(4.0, y - 4.0, wide + 8.0, lines.len() as f32 * 11.0 + 4.0, [0.0, 0.0, 0.0, 0.6]);
             for (i, line) in lines.iter().enumerate() {
-                let color = if i == 0 { [0.5, 1.0, 0.6, 1.0] } else { [0.8, 0.8, 0.8, 1.0] };
+                let color = match i {
+                    0 => [0.5, 1.0, 0.6, 1.0],
+                    _ if slow && i + 1 == lines.len() => [1.0, 0.5, 0.4, 1.0],
+                    _ => [0.8, 0.8, 0.8, 1.0],
+                };
                 ui.label(8.0, y + i as f32 * 11.0, 1.0, color, line);
             }
         }
         if self.idle && w > 350.0 {
             ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-6 for the scene, f for fps");
         }
-        gfx.draw(&mut s.frame, false).map(|_| ())
+        gfx.draw(&mut s.frame, false)?;
+        self.rate.work += now.elapsed().as_secs_f32();
+        Ok(())
     }
 
     fn begin(&mut self, ready: Ready) -> Result<(), String> {
@@ -353,6 +375,18 @@ impl ApplicationHandler<Ready> for Fly {
             w.request_redraw();
         }
     }
+}
+
+/// What the page found out about the card. Only WebGPU needs it, because wgpu does not tell.
+#[cfg(target_arch = "wasm32")]
+fn page_card() -> String {
+    let page = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element());
+    page.and_then(|e| e.get_attribute("data-card")).unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn page_card() -> String {
+    String::new()
 }
 
 /// Shows a message on the page, or takes it away.
