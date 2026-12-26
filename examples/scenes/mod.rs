@@ -1,11 +1,13 @@
-//! Seven small scenes and a city, for the examples `gallery` and `fly`. They move with the time.
+//! Eight small scenes and a city, for the examples `gallery` and `fly`. They move with the time.
 #[allow(dead_code)]
 pub mod city;
 mod rain;
+#[allow(dead_code)]
+pub mod walk;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use hotn::font::{self, WHITE};
 use hotn::gfx::{Frame, LevelVertex, Vertex, EMISSIVE, MIRROR, SKY, SOFT, TEX_SIZE, WORLD};
-use hotn::mesh::{cone, sprite, Builder, Light};
+use hotn::mesh::{beam, cone, sprite, Builder, Light};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 const ONE: Vec3 = Vec3::ONE;
@@ -63,6 +65,7 @@ pub fn textures() -> Vec<Vec<u8>> {
     }));
     all.extend(city::textures());
     all.extend(rain::textures());
+    all.extend(walk::textures());
     all
 }
 
@@ -81,7 +84,7 @@ pub struct Shot {
 }
 
 /// Name, where the camera starts, what it looks at.
-pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 8] = [
+pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 9] = [
     ("street", v(0.6, 1.7, 9.0), v(-0.3, 2.1, -6.0), street),
     ("temple", v(5.2, 2.0, 9.5), v(-1.4, 2.4, -3.0), temple),
     ("stage", v(0.0, 2.2, 9.5), v(0.0, 2.3, 0.0), stage),
@@ -90,6 +93,7 @@ pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 8] = [
     ("neon", v(0.0, 2.6, 11.0), v(0.0, 1.9, 0.0), neon),
     ("city", v(-76.0, 84.0, 172.0), v(-4.0, 58.0, 24.0), city::draw),
     ("rain", v(0.0, 2.6, 7.5), v(0.0, 3.5, -3.0), rain::draw),
+    ("walk", v(3.9, 1.4, 1.9), v(6.0, 1.05, 4.95), walk::draw),
 ];
 
 pub struct Scene {

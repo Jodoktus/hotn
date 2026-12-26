@@ -3,14 +3,14 @@
 //!     cargo run --release --example fly     # in a window
 //!     examples/web/build.sh                 # makes a page for browsers
 //!
-//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 8, Tab or the
+//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 9, Tab or the
 //! arrows at the top change the scene. In the city, the camera flies by itself until you take over, and C
 //! hands it back. F hides or shows the frame rate. On a touch screen, drag on the left half to move.
 mod scenes;
 use glam::{Vec2, Vec3};
 use hotn::gfx::{Frame, Gfx};
 use hotn::mesh::Ui;
-use scenes::{city, Shot, SCENES};
+use scenes::{city, walk, Shot, SCENES};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use web_time::Instant;
@@ -108,6 +108,15 @@ impl Fly {
         SCENES[self.scene].0 == "city"
     }
 
+    /// Where the camera is in scenes that move it by themselves, which way it looks, and how far it leans.
+    fn guide(&self, time: f32) -> Option<(Vec3, Vec3, f32)> {
+        match SCENES[self.scene].0 {
+            "city" => Some(city::flight(self.flight.elapsed().as_secs_f32())),
+            "walk" => Some(walk::follow(time)).map(|(eye, ahead)| (eye, ahead, 0.0)),
+            _ => None,
+        }
+    }
+
     /// Width and height of the window, in the pixels that the mouse and fingers are measured in.
     fn extent(&self) -> Vec2 {
         let Some(w) = &self.window else { return Vec2::splat(720.0) };
@@ -188,8 +197,8 @@ impl Fly {
         let seconds = seconds.min(0.1);
         self.walk(seconds);
         let time = self.start.elapsed().as_secs_f32();
-        if self.idle && self.in_city() {
-            let (eye, d, roll) = city::flight(now.duration_since(self.flight).as_secs_f32());
+        let guide = self.guide(time);
+        if let (true, Some((eye, d, roll))) = (self.idle, guide) {
             (self.eye, self.yaw, self.pitch, self.roll) = (eye, d.x.atan2(-d.z), d.y.asin(), roll);
         } else {
             // Whoever takes over in a curve gets a level camera soon.
@@ -248,9 +257,8 @@ impl Fly {
                 ui.label(8.0, y + i as f32 * 11.0, 1.0, color, line);
             }
         }
-        // In the city it would be in the way of the whole flight.
-        if self.idle && w > 350.0 && (SCENES[self.scene].0 != "city" || self.flight.elapsed().as_secs_f32() < 6.0) {
-            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-8 for the scene, f for fps");
+        if self.idle && w > 350.0 && (guide.is_none() || self.flight.elapsed().as_secs_f32() < 6.0) {
+            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-9 for the scene, f for fps");
         }
         gfx.draw(&mut s.frame, false)?;
         self.rate.work += now.elapsed().as_secs_f32();
@@ -341,14 +349,14 @@ impl ApplicationHandler<Ready> for Fly {
                 if !self.keys.insert(key) {
                     return;
                 }
-                const DIGITS: [KeyCode; 8] = [
+                const DIGITS: [KeyCode; 9] = [
                     KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7,
-                    KeyCode::Digit8,
+                    KeyCode::Digit8, KeyCode::Digit9,
                 ];
                 match key {
                     KeyCode::Escape if cfg!(not(target_arch = "wasm32")) => el.exit(),
                     KeyCode::Tab => self.go_to(self.scene + 1),
-                    KeyCode::KeyC if self.in_city() => self.go_to(self.scene),
+                    KeyCode::KeyC if self.guide(0.0).is_some() => self.go_to(self.scene),
                     KeyCode::KeyF => self.show_rate = !self.show_rate,
                     _ => if let Some(i) = DIGITS.iter().position(|d| *d == key) {
                         self.go_to(i);

@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hotn: hack old things new</title>
-<meta name="description" content="A small 3D renderer in Rust that looks like an old console. Fly through eight scenes in your browser.">
+<meta name="description" content="A small 3D renderer in Rust that looks like an old console. Fly through nine scenes in your browser.">
 <meta name="theme-color" content="#241a3f">
 <meta property="og:title" content="hotn: hack old things new">
-<meta property="og:description" content="A small 3D renderer in Rust that looks like an old console. Fly through eight scenes in your browser.">
+<meta property="og:description" content="A small 3D renderer in Rust that looks like an old console. Fly through nine scenes in your browser.">
 <meta property="og:image" content="https://jodoktus.github.io/hotn/city.png">
 <meta property="og:url" content="https://jodoktus.github.io/hotn/">
 <meta property="og:type" content="website">
@@ -52,7 +52,7 @@
     object-position: 50% 30%; transform: scaleY(-1); filter: url(#ripple) brightness(.5) saturate(1.2);
     mask-image: linear-gradient(to top, #000 0, rgb(0 0 0 / .55) 45%, transparent 92%); }
   h2 { margin: 0 0 1.4rem; font: 400 clamp(1.5rem, 3.4vw, 2.3rem)/1.15 hotn, monospace; color: var(--window); }
-  .scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.1rem; margin: 0; padding: 0; list-style: none; }
+  .scenes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.1rem; margin: 0; padding: 0; list-style: none; }
   .scenes button { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
   .scenes img { width: 100%; height: auto; aspect-ratio: 16/9; outline: 3px solid transparent; outline-offset: 0; }
   .scenes button:hover img { outline-color: var(--glass); }
@@ -69,6 +69,7 @@
   .hidden { position: absolute; width: 0; height: 0; }
   @media (max-width: 52rem) {
     .scenes { grid-template-columns: 1fr 1fr; }
+    .scenes li:first-child { grid-column: 1 / -1; }
     main { grid-template-columns: minmax(0, 1fr); gap: 3rem; }
     .stage { height: 74svh; }
     .floor > img { height: 74svh; }
@@ -88,7 +89,7 @@
     </div>
   </div>
   <div class="bar">
-    <p class="keys">Drag to look around, WASD to move, C to hand the camera back in the city</p>
+    <p class="keys">Drag to look around, WASD to move, C to hand the camera back</p>
     <p class="touch">Drag on the left half to move, on the right half to look around</p>
     <div><button id="full">Full screen</button><button id="stop">Stop</button></div>
   </div>
@@ -99,6 +100,7 @@
   <h2 id="pick">Pick a scene</h2>
   <ul class="scenes" id="scenes">
     <li><button data-scene="city"><img src="scenes/city.png" width="480" height="270" alt=""><span>City, a minute-long flight</span></button></li>
+    <li><button data-scene="walk"><img src="scenes/walk.png" width="480" height="270" alt=""><span>A walk in the rain</span></button></li>
     <li><button data-scene="rain"><img src="scenes/rain.png" width="480" height="270" alt=""><span>Rain made of code</span></button></li>
     <li><button data-scene="street"><img src="scenes/street.png" width="480" height="270" alt=""><span>Wet street</span></button></li>
     <li><button data-scene="temple"><img src="scenes/temple.png" width="480" height="270" alt=""><span>Temple in low sun</span></button></li>
