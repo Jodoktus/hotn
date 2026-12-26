@@ -2,15 +2,22 @@
 name = "hotn"
 version = "0.1.0"
 edition = "2021"
-description = "Small Vulkan 1.0 renderer with a low-resolution retro look"
+description = "Small Vulkan 1.0 renderer with a low-resolution retro look, which also runs in browsers"
 build = "build.rs"
 publish = false
 
 [dependencies]
-ash = "0.38"
-ash-window = "0.13"
 raw-window-handle = "0.6"
 glam = "0.30"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ash = "0.38"
+ash-window = "0.13"
+
+# In browsers, where there is no Vulkan.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
 
 [build-dependencies]
 naga = { version = "27", features = ["wgsl-in", "spv-out"] }
@@ -18,6 +25,12 @@ naga = { version = "27", features = ["wgsl-in", "spv-out"] }
 [dev-dependencies]
 winit = "0.30"
 png = "0.18"
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Location", "Window"] }
 
 [profile.dev]
 opt-level = 1

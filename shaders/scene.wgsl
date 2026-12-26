@@ -69,17 +69,17 @@ struct LevelIn {
 
 @vertex
 fn vs_level(v: LevelIn) -> Out {
-    return place_level(v, g.view_proj);
+    return on_screen(place_level(v, g.view_proj));
 }
 
 @vertex
 fn vs_level_mirror(v: LevelIn) -> Out {
-    return place_level(v, g.mirror_proj);
+    return on_screen(place_level(v, g.mirror_proj));
 }
 
 @vertex
 fn vs_level_shadow(v: LevelIn) -> Out {
-    return to_sun(place_level(v, g.view_proj), gone(v));
+    return on_screen(to_sun(place_level(v, g.view_proj), gone(v)));
 }
 
 fn gone(v: LevelIn) -> bool {
@@ -107,18 +107,21 @@ fn place_level(v: LevelIn, proj: mat4x4<f32>) -> Out {
 
 @vertex
 fn vs(v: In) -> Out {
-    return place(v, false, g.view_proj);
+    return on_screen(place(v, false, g.view_proj));
 }
 
 @vertex
 fn vs_mirror(v: In) -> Out {
-    return place(v, false, g.mirror_proj);
+    return on_screen(place(v, false, g.mirror_proj));
 }
 
 @vertex
 fn vs_shadow(v: In) -> Out {
-    return to_sun(place(v, false, g.view_proj), false);
+    return on_screen(to_sun(place(v, false, g.view_proj), false));
 }
+
+/// The last step for every corner. `build.rs` puts another one here for browsers, where up is up.
+fn on_screen(v: Out) -> Out { return v; }
 
 /// Moves a corner to where the sun sees it. The wobble is left out, here and when the shadow is looked up.
 fn to_sun(v: Out, hidden: bool) -> Out {

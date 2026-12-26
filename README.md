@@ -1,6 +1,6 @@
 # hotn
 
-A small Vulkan 1.0 renderer in Rust with a low-resolution retro look. It was taken out of the game
+A small Vulkan 1.0 renderer in Rust with a low-resolution retro look. It also runs in browsers. It was taken out of the game
 Breakpoint, and knows nothing about the game's maps, enemies or rules.
 
 The scene is drawn into a small picture, about 270 pixels high. A second pass scales it up by whole
@@ -11,6 +11,8 @@ highlights and bloom, a sun can cast shadows, and one flat surface can reflect t
 
     cargo run --release --example cube                 # in a window, Escape closes it
     cargo run --release --example cube -- picture.png  # one picture, without a window
+    cargo run --release --example fly                  # fly through six scenes in a window
+    examples/web/build.sh                              # the same as a page for browsers
     cargo run --release --example gallery -- pictures  # six scenes as pictures, in that folder
     cargo run --release --example bench               # milliseconds per frame, without a window
     cargo test --release                               # needs a Vulkan driver, a software one is enough
@@ -46,12 +48,28 @@ loop {
 
 | File | What it does |
 |---|---|
-| `src/gfx.rs` | `Gfx`: device, swapchain, textures, the passes. `Frame`, `Globals`, `Vertex`, `LevelVertex` |
+| `src/gfx.rs` | `Frame`, `Globals`, `Vertex`, `LevelVertex`, and what both of these share: |
+| `src/vulkan.rs` | `Gfx` on Vulkan: device, swapchain, textures, the passes |
+| `src/web.rs` | `Gfx` in browsers, on WebGPU or WebGL 2 |
 | `src/cull.rs` | Finds the parts of the level that a picture can show |
 | `src/mesh.rs` | Builds triangles: `Builder` (boxes, turned shapes), `sprite`, `beam`, `cone`, and `Ui` (rectangles, text) |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
 | `shaders/scene.wgsl` | Everything in the scene and the interface |
 | `shaders/post.wgsl` | Scaling, dithering and screen effects |
+
+### In a browser
+
+Build for `wasm32-unknown-unknown`, and the same crate draws on a canvas, with WebGPU, or with WebGL 2 where that is
+missing. Only the start differs:
+
+```rust
+let mut gfx = hotn::gfx::Gfx::for_canvas(canvas, (width, height)).await?; // a web_sys::HtmlCanvasElement
+```
+
+- `draw` cannot return the picture, and `set_vsync` changes nothing.
+- The shaders are the same files. `build.rs` lists the few lines that differ, and stops if it cannot find one of them.
+- `examples/web/build.sh` makes one page out of `examples/fly.rs` that needs no server or other files. It asks for
+  `wasm-bindgen-cli` if that is missing. Add `#snow` or another scene's name to the address to start there.
 
 ## Conventions
 

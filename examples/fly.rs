@@ -1,0 +1,349 @@
+//! Fly through the scenes of the gallery, in a window or in a browser.
+//!
+//!     cargo run --release --example fly     # in a window
+//!     examples/web/build.sh                 # makes a page for browsers
+//!
+//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 6, Tab or the
+//! arrows at the top change the scene. On a touch screen, drag on the left half to move.
+mod scenes;
+use glam::{Vec2, Vec3};
+use hotn::gfx::{Frame, Gfx};
+use hotn::mesh::Ui;
+use scenes::{Shot, SCENES};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use web_time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+/// The renderer, once it is ready. Browsers take a while.
+type Ready = Result<Gfx, String>;
+
+struct Finger {
+    start: Vec2,
+    now: Vec2,
+    moves: bool,
+}
+
+struct Fly {
+    // Holds the Vulkan surface, so it has to be dropped before the window.
+    gfx: Option<Gfx>,
+    window: Option<Arc<Window>>,
+    proxy: EventLoopProxy<Ready>,
+    scene: usize,
+    /// Whether the scene's fixed parts are on the graphics card.
+    loaded: bool,
+    eye: Vec3,
+    yaw: f32,
+    pitch: f32,
+    keys: HashSet<KeyCode>,
+    mouse: Vec2,
+    dragging: bool,
+    fingers: HashMap<u64, Finger>,
+    /// Looks around by itself until someone takes over.
+    idle: bool,
+    start: Instant,
+    last: Instant,
+    error: Option<String>,
+}
+
+impl Fly {
+    fn new(proxy: EventLoopProxy<Ready>, scene: usize) -> Fly {
+        let mut f = Fly {
+            gfx: None, window: None, proxy, scene: 0, loaded: false, eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0,
+            keys: HashSet::new(), mouse: Vec2::ZERO, dragging: false, fingers: HashMap::new(), idle: true,
+            start: Instant::now(), last: Instant::now(), error: None,
+        };
+        f.go_to(scene);
+        f
+    }
+
+    fn go_to(&mut self, scene: usize) {
+        self.scene = scene % SCENES.len();
+        let (_, eye, at, _) = SCENES[self.scene];
+        let d = (at - eye).normalize();
+        (self.eye, self.yaw, self.pitch) = (eye, d.x.atan2(-d.z), d.y.asin());
+        (self.loaded, self.idle) = (false, true);
+    }
+
+    /// Width and height of the window, in the pixels that the mouse and fingers are measured in.
+    fn extent(&self) -> Vec2 {
+        let Some(w) = &self.window else { return Vec2::splat(720.0) };
+        #[cfg(target_arch = "wasm32")]
+        {
+            // `inner_size` can be in other pixels than these, for one when a browser pretends to be a phone.
+            use winit::platform::web::WindowExtWebSys;
+            if let Some(c) = w.canvas() {
+                return Vec2::new(c.client_width() as f32, c.client_height() as f32).max(Vec2::ONE) * w.scale_factor() as f32;
+            }
+        }
+        let size = w.inner_size();
+        Vec2::new(size.width as f32, size.height as f32).max(Vec2::ONE)
+    }
+
+    fn look(&mut self, by: Vec2) {
+        // The same drag turns as far on every screen.
+        let by = by / self.extent().y * 2.2;
+        self.yaw -= by.x;
+        self.pitch = (self.pitch + by.y).clamp(-1.5, 1.5);
+        self.idle = false;
+    }
+
+    /// A click or tap. True if it hit one of the arrows at the top.
+    fn press(&mut self, at: Vec2) -> bool {
+        let size = self.extent();
+        if at.y > size.y * 0.13 {
+            return false;
+        }
+        let away = at.x - size.x / 2.0;
+        // The arrows are 50 of the small picture's 270 or so rows from the middle.
+        let unit = size.y / 270.0;
+        if !(25.0 * unit..80.0 * unit).contains(&away.abs()) {
+            return false;
+        }
+        self.go_to(self.scene + if away > 0.0 { 1 } else { SCENES.len() - 1 });
+        true
+    }
+
+    fn walk(&mut self, seconds: f32) {
+        let on = |k: &[KeyCode]| k.iter().any(|k| self.keys.contains(k)) as u32 as f32;
+        let mut go = Vec3::new(
+            on(&[KeyCode::KeyD, KeyCode::ArrowRight]) - on(&[KeyCode::KeyA, KeyCode::ArrowLeft]),
+            on(&[KeyCode::KeyE, KeyCode::Space]) - on(&[KeyCode::KeyQ]),
+            on(&[KeyCode::KeyW, KeyCode::ArrowUp]) - on(&[KeyCode::KeyS, KeyCode::ArrowDown]),
+        );
+        let height = self.extent().y;
+        for f in self.fingers.values().filter(|f| f.moves) {
+            let push = ((f.now - f.start) / height * 7.0).clamp_length_max(1.0);
+            go += Vec3::new(push.x, 0.0, -push.y);
+        }
+        if go == Vec3::ZERO {
+            return;
+        }
+        self.idle = false;
+        let speed = if on(&[KeyCode::ShiftLeft, KeyCode::ShiftRight]) > 0.0 { 12.0 } else { 4.0 };
+        let (ahead, right) = (self.ahead(), Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin()));
+        self.eye += (right * go.x + Vec3::Y * go.y + ahead * go.z).clamp_length_max(1.0) * speed * seconds;
+        // Above the ground, and not lost in the fog.
+        self.eye = self.eye.clamp(Vec3::new(-50.0, 0.3, -60.0), Vec3::new(50.0, 25.0, 40.0));
+    }
+
+    fn ahead(&self) -> Vec3 {
+        let (s, c) = self.yaw.sin_cos();
+        Vec3::new(s * self.pitch.cos(), self.pitch.sin(), -c * self.pitch.cos())
+    }
+
+    fn draw(&mut self) -> Result<(), String> {
+        let seconds = self.last.elapsed().as_secs_f32().min(0.1);
+        self.last = Instant::now();
+        self.walk(seconds);
+        let time = self.start.elapsed().as_secs_f32();
+        if self.idle {
+            self.yaw += (time * 0.4).cos() * 0.05 * seconds;
+        }
+        let ahead = self.ahead();
+        let Some(gfx) = &mut self.gfx else { return Ok(()) };
+        let (w, h) = gfx.small_size();
+        if w < 2.0 || h < 2.0 {
+            // Minimised. Drawing finds out when that is over.
+            return gfx.draw(&mut Frame::default(), false).map(|_| ());
+        }
+        let (name, _, _, scene) = SCENES[self.scene];
+        let mut s = scene(&Shot { size: (w, h), time, eye: self.eye, ahead, moving_only: self.loaded });
+        if !self.loaded {
+            let (vertices, indices) = s.level();
+            gfx.set_static(&vertices, &indices)?;
+            self.loaded = true;
+        }
+        s.frame.level.push((0, u32::MAX));
+        let mut ui = Ui { out: &mut s.frame.ui, w, h };
+        ui.center(10.0, 1.0, [1.0, 0.85, 0.5, 1.0], name);
+        ui.label(w / 2.0 - 50.0, 10.0, 1.0, [1.0; 4], "<");
+        ui.label(w / 2.0 + 45.0, 10.0, 1.0, [1.0; 4], ">");
+        if self.idle && w > 300.0 {
+            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-6 for the scene");
+        }
+        gfx.draw(&mut s.frame, false).map(|_| ())
+    }
+
+    fn begin(&mut self, ready: Ready) -> Result<(), String> {
+        let mut gfx = ready?;
+        gfx.set_textures(&scenes::textures())?;
+        println!("{}", gfx.gpu_name);
+        self.gfx = Some(gfx);
+        (self.start, self.last) = (Instant::now(), Instant::now());
+        tell("");
+        Ok(())
+    }
+
+    fn fail(&mut self, el: &ActiveEventLoop, result: Result<(), String>) {
+        if let Err(e) = result {
+            tell(&e);
+            self.gfx = None;
+            self.error = Some(e);
+            el.exit();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let look = Window::default_attributes().with_title("hotn").with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        let window = Arc::new(el.create_window(look).map_err(|e| e.to_string())?);
+        let size = window.inner_size();
+        let validate = std::env::args().any(|a| a == "--validate");
+        let gfx = Gfx::new(Some(&*window), (size.width, size.height), true, validate);
+        self.window = Some(window);
+        let _ = self.proxy.send_event(gfx);
+        Ok(())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn open(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        use winit::platform::web::{WindowAttributesExtWebSys, WindowExtWebSys};
+        let window = el.create_window(Window::default_attributes().with_append(true)).map_err(|e| e.to_string())?;
+        let canvas = window.canvas().ok_or("no canvas")?;
+        window.focus_window();
+        self.window = Some(Arc::new(window));
+        let proxy = self.proxy.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            // The first `Resized` brings the real size.
+            let gfx = Gfx::for_canvas(canvas, (1, 1)).await;
+            let _ = proxy.send_event(gfx);
+        });
+        Ok(())
+    }
+}
+
+impl ApplicationHandler<Ready> for Fly {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_none() {
+            let result = self.open(el);
+            self.fail(el, result);
+        }
+    }
+
+    fn user_event(&mut self, el: &ActiveEventLoop, ready: Ready) {
+        let result = self.begin(ready);
+        self.fail(el, result);
+        if let (Some(g), Some(w)) = (&mut self.gfx, &self.window) {
+            let size = w.inner_size();
+            g.resize(size.width, size.height);
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                if let Some(g) = &mut self.gfx {
+                    g.resize(s.width, s.height);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(key) = event.physical_key else { return };
+                if event.state == ElementState::Released {
+                    self.keys.remove(&key);
+                    return;
+                }
+                if !self.keys.insert(key) {
+                    return;
+                }
+                const DIGITS: [KeyCode; 6] =
+                    [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+                match key {
+                    KeyCode::Escape if cfg!(not(target_arch = "wasm32")) => el.exit(),
+                    KeyCode::Tab => self.go_to(self.scene + 1),
+                    _ => if let Some(i) = DIGITS.iter().position(|d| *d == key) {
+                        self.go_to(i);
+                    }
+                }
+            }
+            // A key let go in another window would stay down for ever.
+            WindowEvent::Focused(false) => {
+                self.keys.clear();
+                self.dragging = false;
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                self.dragging = state == ElementState::Pressed && !self.press(self.mouse);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let now = Vec2::new(position.x as f32, position.y as f32);
+                if self.dragging {
+                    self.look(now - self.mouse);
+                }
+                self.mouse = now;
+            }
+            WindowEvent::Touch(t) => {
+                let now = Vec2::new(t.location.x as f32, t.location.y as f32);
+                match t.phase {
+                    TouchPhase::Started => if !self.press(now) {
+                        let moves = now.x < self.extent().x / 2.0;
+                        self.fingers.insert(t.id, Finger { start: now, now, moves });
+                    },
+                    TouchPhase::Moved => if let Some(f) = self.fingers.get_mut(&t.id) {
+                        let by = now - f.now;
+                        f.now = now;
+                        if !f.moves {
+                            self.look(by);
+                        }
+                    },
+                    TouchPhase::Ended | TouchPhase::Cancelled => { self.fingers.remove(&t.id); }
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let result = self.draw();
+                self.fail(el, result);
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if let (Some(w), Some(_)) = (&self.window, &self.gfx) {
+            w.request_redraw();
+        }
+    }
+}
+
+/// Shows a message on the page, or takes it away.
+#[cfg(target_arch = "wasm32")]
+fn tell(message: &str) {
+    let page = web_sys::window().and_then(|w| w.document());
+    if let Some(e) = page.and_then(|d| d.get_element_by_id("message")) {
+        e.set_text_content(Some(message));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn tell(_: &str) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> Result<(), String> {
+    // A name on the command line picks the first scene.
+    let first = SCENES.iter().position(|s| std::env::args().any(|a| a == s.0)).unwrap_or(0);
+    let el = EventLoop::with_user_event().build().map_err(|e| e.to_string())?;
+    el.set_control_flow(ControlFlow::Poll);
+    let mut fly = Fly::new(el.create_proxy(), first);
+    el.run_app(&mut fly).map_err(|e| e.to_string())?;
+    fly.error.map_or(Ok(()), Err)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use winit::platform::web::EventLoopExtWebSys;
+    std::panic::set_hook(Box::new(|p| tell(&format!("Something went wrong: {p}"))));
+    // `page.html#snow` starts with that scene.
+    let hash = web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default();
+    let first = SCENES.iter().position(|s| hash.strip_prefix('#') == Some(s.0)).unwrap_or(0);
+    match EventLoop::with_user_event().build() {
+        Ok(el) => {
+            el.set_control_flow(ControlFlow::Poll);
+            let fly = Fly::new(el.create_proxy(), first);
+            el.spawn_app(fly);
+        }
+        Err(e) => tell(&e.to_string()),
+    }
+}

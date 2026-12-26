@@ -1,5 +1,5 @@
 //! Leaves out the parts of the level mesh that a picture cannot show.
-use crate::gfx::{LevelVertex, Vertex, GLOW, MIRROR, SKY};
+use crate::gfx::{Frame, LevelVertex, Vertex, GLOW, MIRROR, SHADOW_SIZE, SKY};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 /// Indices per chunk. Has to be a multiple of three.
@@ -28,6 +28,70 @@ impl Rect {
     pub fn grown(self, by: Vec2) -> Option<Rect> {
         let r = Rect { min: (self.min - by).max(Vec2::NEG_ONE), max: (self.max + by).min(Vec2::ONE) };
         r.min.cmplt(r.max).all().then_some(r)
+    }
+
+    /// x, y, width and height in a picture of this size.
+    fn pixels(self, size: (u32, u32)) -> [u32; 4] {
+        let size = Vec2::new(size.0 as f32, size.1 as f32);
+        let (from, to) = (((self.min * 0.5 + 0.5) * size).floor(), ((self.max * 0.5 + 0.5) * size).ceil().min(size));
+        [from.x as u32, from.y as u32, (to.x - from.x) as u32, (to.y - from.y) as u32]
+    }
+}
+
+/// What to draw in one of the pictures that only others look at.
+pub struct Pass {
+    /// The pixels that something will look at: x, y, width, height. Without width there is nothing to draw.
+    pub area: [u32; 4],
+    pub level: Vec<(u32, u32)>,
+    /// Only for shadows: the parts without holes, which are then not in `level`.
+    pub opaque: Vec<(u32, u32)>,
+}
+
+/// What to draw of the level in one frame, and which passes it takes.
+pub struct Plan {
+    pub shadow: Option<Pass>,
+    pub mirror: Option<Pass>,
+    pub level: Vec<(u32, u32)>,
+}
+
+impl Plan {
+    /// `mirror` says whether it is on, and `small` is the size of the picture in pixels.
+    pub fn new(frame: &Frame, chunks: &Chunks, mirror: bool, small: (u32, u32)) -> Plan {
+        let g = &frame.globals;
+        let (ruin, wobbles) = (g.virus[0], g.virus[1] > 0.0);
+        let whole: [&[_]; 2] = [&frame.level, &frame.level_unseen];
+        let view = View::new(g.view_proj, ruin).wobbling(wobbles);
+        // Corners snap to whole pixels, so allow for a few.
+        let slack = Vec2::new(6.0 / small.0 as f32, 6.0 / small.1 as f32);
+        let shiny = match mirror {
+            false => None,
+            true if wobbles => Some(Rect::WHOLE),
+            true => chunks.shiny(&whole[..1], &[&frame.solid, &frame.blend, &frame.add], &view, g.view_proj).and_then(|r| r.grown(slack)),
+        };
+        let shadow = (g.sun[3] > 0.0).then(|| {
+            let cameras = [g.view_proj, g.mirror_proj];
+            let seen = if wobbles { Some(Rect::WHOLE) } else { footprint(g.sun_proj, &cameras[..1 + shiny.is_some() as usize]) };
+            // Lookups reach a few texels to the side.
+            match seen.and_then(|r| r.grown(Vec2::splat(32.0 / SHADOW_SIZE as f32))) {
+                None => Pass { area: [0; 4], level: vec![], opaque: vec![] },
+                Some(r) => {
+                    let view = View::new(g.sun_proj, ruin).within(g.sun_proj, r);
+                    Pass {
+                        area: r.pixels((SHADOW_SIZE, SHADOW_SIZE)),
+                        level: chunks.visible(&whole, &view, Some(false)),
+                        opaque: chunks.visible(&whole, &view, Some(true)),
+                    }
+                }
+            }
+        });
+        let mirror = shiny.map(|r| {
+            let mut view = View::new(g.mirror_proj, ruin).wobbling(wobbles).in_front_of(g.mirror);
+            if !wobbles {
+                view = view.within(g.mirror_proj, r);
+            }
+            Pass { area: r.pixels(small), level: chunks.visible(&whole, &view, None), opaque: vec![] }
+        });
+        Plan { shadow, mirror, level: chunks.visible(&whole[..1], &view, None) }
     }
 }
 
