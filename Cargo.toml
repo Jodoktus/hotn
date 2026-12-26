@@ -2,8 +2,11 @@
 name = "hotn"
 version = "0.1.0"
 edition = "2021"
-description = "Small Vulkan 1.0 renderer with a low-resolution retro look, which also runs in browsers"
+description = "Hack old things new: a small 3D renderer with the look of old consoles, for Vulkan and browsers"
 license = "MIT"
+repository = "https://github.com/Jodoktus/hotn"
+keywords = ["vulkan", "webgpu", "renderer", "retro", "gamedev"]
+categories = ["graphics", "rendering::engine", "game-development"]
 build = "build.rs"
 publish = false
 
