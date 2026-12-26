@@ -2,6 +2,8 @@
 
 **Hack old things new.** A small 3D renderer in Rust that looks like an old console and runs on Vulkan, or in a browser.
 
+**[Try it in your browser](https://jodoktus.github.io/hotn/)**
+
 ![A city at night, with lit towers, traffic and wet streets](docs/images/city.png)
 
 | | |
