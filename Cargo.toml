@@ -8,7 +8,8 @@ repository = "https://github.com/Jodoktus/hotn"
 keywords = ["vulkan", "webgpu", "renderer", "retro", "gamedev"]
 categories = ["graphics", "rendering::engine", "game-development"]
 build = "build.rs"
-publish = false
+# The README shows the pictures from GitHub.
+exclude = ["/.github", "/docs/images"]
 
 [dependencies]
 raw-window-handle = "0.6"

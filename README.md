@@ -48,7 +48,7 @@ For falling code that spells words, use `fly rain` instead.
 
 ```toml
 [dependencies]
-hotn = { git = "https://github.com/Jodoktus/hotn" }
+hotn = "0.1"
 ```
 
 ```rust
