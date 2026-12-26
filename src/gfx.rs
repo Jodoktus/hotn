@@ -1,6 +1,23 @@
-//! What a frame is made of, and `Gfx`, which draws it. The scene is drawn into a small picture, which a
+//! What a frame is made of, and [`Gfx`], which draws it. The scene is drawn into a small picture, which a
 //! second pass scales up. `Gfx` uses Vulkan, and WebGPU or WebGL 2 in browsers.
+//!
+//! Fill a [`Frame`] and draw it, over and over. This saves one picture without a window:
+//!
+//! ```no_run
+//! use hotn::prelude::*;
+//! # fn main() -> Result<(), String> {
+//! let mut gfx = Gfx::offscreen((1280, 720))?;
+//! let mut frame = Frame::default();
+//! frame.look(&Camera::new(vec3(2.0, 1.5, 4.0), Vec3::ZERO), gfx.small_size());
+//! frame.shapes(Light::day()).block(Vec3::ZERO, Vec3::ONE, WHITE, vec3(1.0, 0.4, 0.3));
+//! let rgba: Vec<u8> = gfx.picture(&mut frame)?;
+//! # Ok(())
+//! # }
+//! ```
 
+use crate::camera::Camera;
+use crate::font::{HALO, WHITE};
+use crate::mesh::{cone, sprite, Builder, Level, Light, Ui};
 use glam::{Mat4, Vec3};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -8,28 +25,44 @@ pub use crate::vulkan::Gfx;
 #[cfg(target_arch = "wasm32")]
 pub use crate::web::Gfx;
 
+/// Width and height of a texture layer in texels.
 pub const TEX_SIZE: usize = 128;
+/// How many lights a frame has room for, spotlights included.
 pub const MAX_LIGHTS: usize = 24;
 pub(crate) const MAX_DYNAMIC: usize = 400_000;
 /// Width and height of the shadow map.
 pub(crate) const SHADOW_SIZE: u32 = 2048;
 
+// Flags for `Vertex::tex`. Combine them with a texture layer: `TILES | MIRROR`.
+
+/// Uses `Globals::gun_proj` instead of `view_proj`, for things held close to the camera.
 pub const GUN: u32 = 1024;
+/// The position is in pixels of the small picture. [`Ui`] sets it for you.
 pub const UI: u32 = 2048;
+/// The texture's alpha says how much it glows, not how transparent it is.
 pub const GLOW: u32 = 4096;
+/// Shines by itself: ignores lights and shadows, and shows further through fog.
 pub const EMISSIVE: u32 = 8192;
+/// The infection can overwrite it. See the guide.
 pub const WORLD: u32 = 16384;
+/// Alpha is blended instead of cut off at a half. For [`Frame::add`] and [`Frame::blend`].
 pub const SOFT: u32 = 32768;
+/// Far away: no fog, casts no shadow, and is not solid.
 pub const SKY: u32 = 65536;
 /// Reflects where it lies on the plane given to [`Globals::set_mirror`].
 pub const MIRROR: u32 = 131072;
 
+/// A corner of a triangle. Three in a row make one, counter-clockwise as seen from its front.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vertex {
+    /// Metres, with Y up. Pixels with the flag [`UI`].
     pub pos: [f32; 3],
+    /// Place in the texture. 0 to 1 is all of it, and beyond that it repeats.
     pub uv: [f32; 2],
+    /// Texture layer, plus flags such as [`EMISSIVE`].
     pub tex: u32,
+    /// Multiplies the texture. Linear, and may go above 1. The last value is alpha.
     pub color: [f32; 4],
 }
 
@@ -48,7 +81,21 @@ pub struct LevelVertex {
     life: [u16; 2],
 }
 
+impl From<Vertex> for LevelVertex {
+    /// A plain corner that never changes. Snow can settle on it.
+    fn from(v: Vertex) -> LevelVertex {
+        let color = [v.color[0], v.color[1], v.color[2]];
+        LevelVertex::new(v.pos, v.uv, v.tex, color, color, 9.0, [0.0, 9.0], 1.0)
+    }
+}
+
 impl LevelVertex {
+    /// A corner that can change as the level falls to ruin. For one that does not, `LevelVertex::from(vertex)`
+    /// is easier.
+    ///
+    /// The colour goes from `color` to `color2` at the level of ruin `turn`. It is drawn from the level
+    /// `life[0]` up to `life[1]`. `extra` is 1 if snow can settle here, plus 2 if it falls when it goes.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(pos: [f32; 3], uv: [f32; 2], tex: u32, color: [f32; 3], color2: [f32; 3], turn: f32, life: [f32; 2], extra: f32) -> LevelVertex {
         let ([r, g, b], [r2, g2, b2]) = (color, color2);
         LevelVertex { pos, uv, tex, color: [r, g, b, turn].map(half), color2: [r2, g2, b2, extra].map(half), life: life.map(half) }
@@ -83,22 +130,36 @@ fn unhalf(h: u16) -> f32 {
     f32::from_bits(sign | if rest == 0 { 0 } else { (rest << 13) + (112 << 23) })
 }
 
+/// What holds for a whole frame: camera, fog, lights and screen effects.
+///
+/// The methods fill in the fields, which are laid out as the shaders want them. You only need the fields for what
+/// has no method. Everything starts over with each [`Frame::clear`].
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Globals {
+    /// Camera. [`Frame::look`] fills it in.
     pub view_proj: Mat4,
+    /// Camera for vertices with the flag [`GUN`].
     pub gun_proj: Mat4,
+    /// Where the camera is, then the time in seconds.
     pub cam: [f32; 4],
+    /// Colour of fog and background.
     pub fog: [f32; 4],
+    /// Where the fog starts and where it hides everything. `Gfx::draw` fills in the rest.
     pub params: [f32; 4],
     /// How broken the level is, wobble, texture warp, light count.
     pub virus: [f32; 4],
     /// Circle count and soft edge of the infected areas, and how much snow lies.
     pub spread: [f32; 4],
+    /// Infected areas: x, z and radius.
     pub circles: [[f32; 4]; 8],
+    /// An area the infection stays out of: x, z, radius, strength.
     pub refuge: [f32; 4],
+    /// Place and radius of each light.
     pub light_pos: [[f32; 4]; MAX_LIGHTS],
+    /// Colour of each light.
     pub light_col: [[f32; 4]; MAX_LIGHTS],
+    /// Screen effects. The methods from [`Globals::set_scanlines`] on fill them in.
     pub post: [[f32; 4]; 4],
     /// World to shadow map. `set_sun` fills in this and `sun`.
     pub sun_proj: Mat4,
@@ -119,6 +180,72 @@ pub struct Globals {
 }
 
 impl Globals {
+    /// Seconds since the start. Water, fire and noise move with it.
+    pub fn set_time(&mut self, seconds: f32) {
+        self.cam[3] = seconds;
+    }
+
+    /// Fog, which is also the background. It starts `from` metres away, and hides everything at `to`.
+    pub fn set_fog(&mut self, color: Vec3, from: f32, to: f32) {
+        self.fog = color.extend(0.0).into();
+        (self.params[0], self.params[1]) = (from, to);
+    }
+
+    /// How much snow lies on the level, from 0 to 1.
+    pub fn set_snow(&mut self, amount: f32) {
+        self.spread[2] = amount.clamp(0.0, 1.0);
+    }
+
+    /// Dark lines as on an old screen, from 0 to 1. 0.3 is a good start.
+    pub fn set_scanlines(&mut self, strength: f32) {
+        self.post[0][1] = strength;
+    }
+
+    /// Pulls red and blue apart, from 0 to 1.
+    pub fn set_color_split(&mut self, strength: f32) {
+        self.post[0][0] = strength;
+    }
+
+    /// Shifts strips of the picture sideways, from 0 to 1.
+    pub fn set_tearing(&mut self, strength: f32) {
+        self.post[0][2] = strength;
+    }
+
+    /// Makes the pixels this many times larger. 1 is normal.
+    pub fn set_blocks(&mut self, size: f32) {
+        self.post[0][3] = size;
+    }
+
+    /// Grain that moves, from 0 to 1.
+    pub fn set_noise(&mut self, strength: f32) {
+        self.post[1][0] = strength;
+    }
+
+    /// Lets the picture run through upwards, as a badly tuned television does. 1 is one full height.
+    pub fn set_roll(&mut self, heights: f32) {
+        self.post[1][1] = heights;
+    }
+
+    /// Red edges, for when someone gets hurt. From 0 to 1.
+    pub fn set_red_edges(&mut self, strength: f32) {
+        self.post[1][2] = strength;
+    }
+
+    /// Fades to black. 0 is the full picture, 1 is black.
+    pub fn set_fade(&mut self, amount: f32) {
+        self.post[1][3] = amount;
+    }
+
+    /// Dips the picture in one colour, from 0 for not at all to 1.
+    pub fn set_tint(&mut self, color: Vec3, amount: f32) {
+        self.post[2] = color.extend(amount).into();
+    }
+
+    /// 1 is normal, 2 is twice as bright.
+    pub fn set_brightness(&mut self, brightness: f32) {
+        self.post[3][1] = brightness;
+    }
+
     /// Adds a light that shines all round. False if there are `MAX_LIGHTS` already.
     pub fn add_light(&mut self, pos: Vec3, radius: f32, color: Vec3) -> bool {
         self.push_light(pos, radius, color, [0.0; 4])
@@ -227,25 +354,91 @@ impl Default for Globals {
     }
 }
 
-/// Everything that changes per frame, as triangle lists.
+/// Everything in one picture, as lists of triangles.
+///
+/// Call [`Frame::clear`] first, then [`Frame::look`], and then add what you like, in any order. The methods here
+/// fill the lists for you, and you can push your own triangles too.
+///
+/// ```
+/// use hotn::prelude::*;
+/// let mut frame = Frame::default();
+/// frame.look(&Camera::new(vec3(0.0, 2.0, 5.0), Vec3::ZERO), (480.0, 270.0));
+/// frame.lamp(vec3(1.0, 2.0, 0.0), 6.0, vec3(2.0, 1.2, 0.5));
+/// frame.shapes(Light::night()).block(Vec3::ZERO, Vec3::ONE, WHITE, Vec3::ONE);
+/// frame.overlay((480.0, 270.0)).label(8.0, 8.0, 1.0, [1.0; 4], "hello");
+/// assert_eq!(frame.solid.len(), 36);
+/// ```
 #[derive(Default)]
 pub struct Frame {
+    /// Camera, fog, lights and screen effects.
     pub globals: Globals,
     /// Parts of the level mesh to draw, as (first index, count).
     pub level: Vec<(u32, u32)>,
     /// More parts of it that the camera does not see, but that cast shadows or show in the mirror.
     pub level_unseen: Vec<(u32, u32)>,
+    /// Opaque. Texels with less than half the alpha are cut out.
     pub solid: Vec<Vertex>,
     /// Added to the picture: glows, beams, sparks.
     pub add: Vec<Vertex>,
     /// Alpha blended: smoke.
     pub blend: Vec<Vertex>,
+    /// Opaque things held close to the camera, which never poke into walls. They need the flag [`GUN`].
     pub gun: Vec<Vertex>,
+    /// The same, added to the picture.
     pub gun_add: Vec<Vertex>,
+    /// In front of everything. [`Frame::overlay`] fills it.
     pub ui: Vec<Vertex>,
 }
 
 impl Frame {
+    /// Takes the picture from `camera`. `size` is [`Gfx::small_size`]. Call it before the methods below, because
+    /// glows turn to face the camera.
+    pub fn look(&mut self, camera: &Camera, size: (f32, f32)) {
+        let g = &mut self.globals;
+        g.view_proj = camera.matrix(size);
+        g.cam = camera.eye.extend(g.cam[3]).into();
+    }
+
+    /// For boxes and other shapes that move or change. What stands still is faster in a [`Level`].
+    pub fn shapes(&mut self, light: Light) -> Builder<'_> {
+        Builder::new(&mut self.solid, light)
+    }
+
+    /// Draws the whole level that [`Gfx::set_level`] got. What is out of view costs next to nothing.
+    pub fn draw_level(&mut self) {
+        self.level.push((0, u32::MAX));
+    }
+
+    /// For text and boxes in front of everything. `size` is [`Gfx::small_size`].
+    pub fn overlay(&mut self, size: (f32, f32)) -> Ui<'_> {
+        Ui { out: &mut self.ui, w: size.0, h: size.1 }
+    }
+
+    /// A round, soft glow, `size` metres from its middle to its edge.
+    pub fn glow(&mut self, at: Vec3, size: f32, color: Vec3) {
+        let m = &self.globals.view_proj;
+        let (right, up) = (m.row(0).truncate().normalize_or(Vec3::X), -m.row(1).truncate().normalize_or(Vec3::NEG_Y));
+        sprite(&mut self.add, right, up, at, size, 0.0, HALO | SOFT | EMISSIVE, color.extend(1.0));
+    }
+
+    /// A light that you can see: it shines `radius` metres far, and has a glow. For one without, use
+    /// [`Globals::add_light`]. False if there are [`MAX_LIGHTS`] already; then only the glow is there.
+    pub fn lamp(&mut self, at: Vec3, radius: f32, color: Vec3) -> bool {
+        self.glow(at, radius * 0.16, color * 0.6);
+        self.globals.add_light(at, radius, color)
+    }
+
+    /// A spotlight with a visible beam, that hangs at `at` and points to `to`. `angle` is from the middle of the
+    /// beam to its edge, in radians. False if there are [`MAX_LIGHTS`] already; then only the beam is there.
+    pub fn spotlight(&mut self, at: Vec3, to: Vec3, angle: f32, color: Vec3) -> bool {
+        let (dir, [x, y, z, _]) = (to - at, self.globals.cam);
+        let far = dir.length();
+        cone(&mut self.add, Vec3::new(x, y, z), at, dir, far, angle, WHITE | SOFT | EMISSIVE, (color * 0.22).extend(1.0));
+        self.glow(at, 0.4, color);
+        self.globals.add_spot(at, dir, far * 1.8, angle, color * 2.5)
+    }
+
+    /// Empties everything, to start the next frame.
     pub fn clear(&mut self) {
         for list in [&mut self.solid, &mut self.add, &mut self.blend, &mut self.gun, &mut self.gun_add, &mut self.ui] {
             list.clear();
@@ -295,6 +488,46 @@ pub(crate) struct Packed {
     pub solid: (u32, u32),
     pub add: (u32, u32),
     pub blend: (u32, u32),
+}
+
+impl Gfx {
+    /// Loads your textures after the ones that come with hotn, and returns the layer of your first. Make them with
+    /// [`crate::texture`]. This replaces what was loaded before.
+    ///
+    /// ```no_run
+    /// # use hotn::prelude::*;
+    /// # fn load(gfx: &mut Gfx) -> Result<(), String> {
+    /// let tiles = gfx.load_textures(&[
+    ///     texture::checker([230; 3], [90; 3], 4),
+    ///     texture::checker([200, 60, 50], [150, 40, 40], 8),
+    /// ])?;
+    /// let rug = tiles + 1;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn load_textures(&mut self, own: &[Vec<u8>]) -> R<u32> {
+        let mut all = crate::font::textures();
+        let first = all.len() as u32;
+        all.extend_from_slice(own);
+        self.set_textures(&all)?;
+        Ok(first)
+    }
+
+    /// Replaces the level: everything that stands still. Draw it with [`Frame::draw_level`].
+    pub fn set_level(&mut self, level: &Level) -> R<()> {
+        self.set_static(&level.vertices, &level.indices)
+    }
+}
+
+/// Finds mistakes that would be hard to understand later.
+pub(crate) fn check_layers(layers: &[Vec<u8>]) -> R<()> {
+    if layers.is_empty() || layers.len() > 1024 {
+        return Err(format!("{} texture layers, but there have to be 1 to 1024", layers.len()));
+    }
+    match layers.iter().position(|l| l.len() != TEX_SIZE * TEX_SIZE * 4) {
+        Some(i) => Err(format!("texture layer {i} has {} bytes, but {TEX_SIZE} x {TEX_SIZE} RGBA8 texels need {}", layers[i].len(), TEX_SIZE * TEX_SIZE * 4)),
+        None => Ok(()),
+    }
 }
 
 pub(crate) type R<T> = Result<T, String>;

@@ -5,17 +5,22 @@ use crate::gfx::TEX_SIZE as S;
 pub const WHITE: u32 = 0;
 /// Texture layer that [`crate::mesh::Ui`] uses for text.
 pub const FONT: u32 = 1;
+/// Texture layer with a round, soft glow, for [`Frame::glow`](crate::gfx::Frame::glow) and other sprites.
+pub const HALO: u32 = 2;
 /// Your own textures start at this layer.
-pub const COUNT: usize = 2;
+pub const COUNT: usize = 3;
 
+/// Width of a letter with the gap after it, in pixels.
 pub const GLYPH_W: usize = 6;
+/// Height of a letter, with room for marks above and below.
 pub const GLYPH_H: usize = 11;
+/// How many letters are next to each other in the font texture.
 pub const GLYPH_COLS: usize = S / GLYPH_W;
 
-/// The layers that [`crate::mesh::Ui`] needs, in order. Append your own and pass them all to
-/// [`crate::gfx::Gfx::set_textures`].
+/// The layers that come with hotn, in order. [`crate::gfx::Gfx::load_textures`] puts them before yours. For
+/// [`crate::gfx::Gfx::set_textures`], append your own.
 pub fn textures() -> Vec<Vec<u8>> {
-    vec![vec![255; S * S * 4], font()]
+    vec![vec![255; S * S * 4], font(), halo()]
 }
 
 const LETTERS: &[(char, [u8; 7])] = &[
@@ -65,6 +70,14 @@ pub fn glyph(c: char) -> Option<(usize, usize)> {
     }
     let i = LETTERS.iter().position(|l| l.0 == c).or_else(|| LETTERS.iter().position(|l| l.0 == '?'))?;
     Some((i % GLYPH_COLS * GLYPH_W, i / GLYPH_COLS * GLYPH_H))
+}
+
+fn halo() -> Vec<u8> {
+    crate::texture::paint(|x, y| {
+        let middle = S as f32 / 2.0 - 0.5;
+        let v = (1.0 - (x as f32 - middle).hypot(y as f32 - middle) / (middle + 0.5)).max(0.0);
+        [255, 255, 255, (v * v * v * 255.0) as u8]
+    })
 }
 
 /// The font as a texture layer.

@@ -269,3 +269,57 @@ fn bright_things_glow_but_the_interface_does_not() {
         assert!(inside > 100 && near < 12, "{ui} {bright} {bloom}: {inside} {near}");
     }
 }
+
+#[test]
+fn easy_calls_put_things_where_they_belong() {
+    use hotn::prelude::*;
+    let mut g = Gfx::offscreen(SIZE).unwrap();
+    let red = g.load_textures(&[texture::checker([255, 0, 0], [255, 0, 0], 2)]).unwrap();
+    assert_eq!(red as usize, font::COUNT);
+    g.set_level(&Level::build(Light::day(), |b| b.block(vec3(-1.5, 0.0, 0.0), Vec3::ONE, red | EMISSIVE, Vec3::ONE))).unwrap();
+    let mut f = Frame::default();
+    let camera = Camera::new(vec3(0.0, 0.0, 5.0), Vec3::ZERO);
+    f.look(&camera, g.small_size());
+    f.draw_level();
+    f.shapes(Light::day()).sphere(&Mat4::from_translation(vec3(1.5, 0.0, 0.0)), 0.6, WHITE | EMISSIVE, Vec3::Y);
+    f.glow(vec3(0.0, 1.8, 0.0), 0.6, Vec3::Z * 3.0);
+    let px = g.picture(&mut f).unwrap();
+    // 540 rows show 2 * 5 * tan(0.5) metres.
+    let spot = |x: f32, y: f32| at(&px, (480.0 + x * 98.8) as u32, (270.0 - y * 98.8) as u32);
+    let [r, _, b] = spot(-1.5, 0.0);
+    assert!(r > 200 && b < 30, "the block: {:?}", spot(-1.5, 0.0));
+    assert!(spot(1.5, 0.0)[1] > 200 && spot(1.5, 0.0)[0] < 30, "the ball: {:?}", spot(1.5, 0.0));
+    assert!(spot(0.0, 1.8)[2] > 150, "the glow: {:?}", spot(0.0, 1.8));
+    assert!(spot(0.0, -1.8).iter().all(|c| *c < 30), "nothing: {:?}", spot(0.0, -1.8));
+}
+
+/// Every side of a ball has to face outwards, or shadows and light would be wrong.
+#[test]
+fn balls_face_outwards() {
+    let mut out = vec![];
+    Builder::new(&mut out, Light::day()).sphere(&Mat4::IDENTITY, 2.0, 0, Vec3::ONE);
+    for t in out.chunks_exact(3) {
+        let [a, b, c] = [t[0].pos, t[1].pos, t[2].pos].map(Vec3::from);
+        assert!((b - a).cross(c - a).dot(a + b + c) > 1e-3, "{a} {b} {c}");
+    }
+}
+
+#[test]
+fn glows_face_a_camera_that_leans() {
+    use hotn::prelude::*;
+    let mut camera = Camera::new(vec3(3.0, 4.0, 5.0), Vec3::ZERO);
+    camera.roll = 0.7;
+    let mut f = Frame::default();
+    f.look(&camera, (480.0, 270.0));
+    f.glow(Vec3::ZERO, 1.0, Vec3::ONE);
+    let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(f.add[i].pos));
+    assert!((b - a).normalize().distance(camera.right()) < 1e-4);
+    assert!((c - b).normalize().distance(camera.up()) < 1e-4);
+}
+
+#[test]
+fn wrong_textures_are_explained() {
+    let mut g = gfx();
+    let e = g.load_textures(&[vec![0; 12]]).unwrap_err();
+    assert!(e.contains("layer 3") && e.contains("65536"), "{e}");
+}

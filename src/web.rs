@@ -36,6 +36,7 @@ struct Sized {
     glow: [wgpu::TextureView; 2],
 }
 
+/// The renderer. It draws a [`Frame`] on a canvas.
 pub struct Gfx {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -67,6 +68,7 @@ pub struct Gfx {
     want: (u32, u32),
     dirty: bool,
     stretched: bool,
+    /// What the graphics card is called.
     pub gpu_name: String,
 }
 
@@ -196,7 +198,7 @@ impl Gfx {
             address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default()
         });
         let nearer = dev.create_sampler(&wgpu::SamplerDescriptor { compare: Some(wgpu::CompareFunction::Greater), ..Default::default() });
-        let white = [vec![255; TEX_SIZE * TEX_SIZE * 4]];
+        let layers = crate::font::textures();
         let mut gfx = Gfx {
             scene: pipes(SCENE, "vs", "vs_level", "fs"),
             mirror: pipes(MIRROR_, "vs_mirror", "vs_level_mirror", "fs_mirror"),
@@ -209,8 +211,8 @@ impl Gfx {
             down: make.post(DOWN, "fs_down", COLOR),
             post: make.post(POST, "fs", format),
             shadow: picture(&dev, (SHADOW_SIZE, SHADOW_SIZE), DEPTH, true),
-            atlas: upload_textures(&dev, &queue, &white),
-            solid_layers: without_holes(&white),
+            atlas: upload_textures(&dev, &queue, &layers),
+            solid_layers: without_holes(&layers),
             sized: Sized::new(&dev, 1, 1),
             surface, config, layouts, groups: vec![], uniforms, vertices, sampler, nearer, level: None, chunks: Chunks::default(),
             want: size, dirty: true, stretched: false, gpu_name, dev, queue,
@@ -220,7 +222,7 @@ impl Gfx {
         Ok(gfx)
     }
 
-    /// Size of the small picture in pixels. Interface coordinates use this.
+    /// Width and height of the small picture in pixels. Interface coordinates use this.
     pub fn small_size(&self) -> (f32, f32) {
         (self.sized.small.0 as f32, self.sized.small.1 as f32)
     }
@@ -233,6 +235,7 @@ impl Gfx {
         self.stretched = stretched;
     }
 
+    /// Tells it the new size of the window, in real pixels.
     pub fn resize(&mut self, w: u32, h: u32) {
         if (w, h) != self.want {
             self.want = (w, h);
@@ -284,8 +287,10 @@ impl Gfx {
         }).collect();
     }
 
-    /// Replaces the texture array. Every layer is TEX_SIZE square RGBA8.
+    /// Replaces all textures, also the ones that come with hotn: start with [`crate::font::textures`] to keep
+    /// text working. [`Gfx::load_textures`] does that for you. Every layer is `TEX_SIZE` square RGBA8.
     pub fn set_textures(&mut self, layers: &[Vec<u8>]) -> R<()> {
+        crate::gfx::check_layers(layers)?;
         self.atlas = upload_textures(&self.dev, &self.queue, layers);
         self.solid_layers = without_holes(layers);
         self.chunks.set_layers(&self.solid_layers);
@@ -293,7 +298,7 @@ impl Gfx {
         Ok(())
     }
 
-    /// Replaces the level mesh. `Frame::level` says which parts of it to draw.
+    /// Replaces the level mesh. `Frame::level` says which parts of it to draw. [`Gfx::set_level`] is easier.
     pub fn set_static(&mut self, vertices: &[LevelVertex], indices: &[u32]) -> R<()> {
         self.chunks = Chunks::new(vertices, indices);
         self.chunks.set_layers(&self.solid_layers);

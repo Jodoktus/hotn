@@ -49,31 +49,48 @@ For falling code that spells words, use `fly rain` instead, and `fly walk` for a
 | Example | What it does |
 |---|---|
 | `fly` | Walk or fly through nine scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
-| `cube` | The smallest complete program, a good place to start reading |
+| `hello` | The smallest program, a good place to start reading |
+| `game` | A small game to build on: walk, jump and throw balls |
+| `cube` | Lights, a mirror and a shadow, in a window of its own instead of `hotn::app` |
 | `gallery -- pictures` | Saves all scenes as pictures in the folder `pictures` |
 | `bench` | Measures milliseconds per frame |
 
 ## Use it
 
-```toml
-[dependencies]
-hotn = "0.1"
+```sh
+cargo add hotn --git https://github.com/Jodoktus/hotn
 ```
 
-```rust
-// Window, size, vsync, Vulkan's validation layer.
-let mut gfx = hotn::gfx::Gfx::new(Some(&window), (1280, 720), true, false)?;
-gfx.set_textures(&hotn::font::textures())?;
+This is a whole program, with a window, a texture, a lamp, a turning box and text:
 
-let mut frame = hotn::gfx::Frame::default();
-loop {
-    frame.clear();
-    // Set the camera and lights in frame.globals, and put triangles in frame.solid.
-    gfx.draw(&mut frame, false)?;
+```rust,no_run
+use hotn::prelude::*;
+
+fn main() -> Result<(), String> {
+    hotn::app::run(
+        "Hello",
+        // Once, at the start: two textures, a grey chessboard and plain red.
+        |gfx| gfx.load_textures(&[texture::checker([210; 3], [90; 3], 8), texture::plain([230, 60, 50])]),
+        // Then for every frame.
+        |tiles, cx| {
+            let red = *tiles + 1;
+            cx.look(&Camera::new(vec3(0.0, 2.0, 5.0), vec3(0.0, 0.5, 0.0)));
+            cx.frame.lamp(vec3(cx.time.cos() * 2.0, 2.0, cx.time.sin() * 2.0), 7.0, vec3(2.0, 1.1, 0.4));
+
+            let mut shapes = cx.frame.shapes(Light::night());
+            shapes.block(vec3(0.0, -0.1, 0.0), vec3(10.0, 0.2, 10.0), *tiles, Vec3::ONE);
+            shapes.cube(&Mat4::from_rotation_y(cx.time), vec3(0.0, 0.6, 0.0), Vec3::ONE, red, Vec3::ONE);
+
+            cx.ui().center(12.0, 2.0, [1.0, 0.8, 0.4, 1.0], "hello");
+        },
+    )
 }
 ```
 
-[The guide](docs/GUIDE.md) covers the rest: textures, lights, shadows, mirrors, collision, browsers and speed.
+From there, [`examples/game.rs`](examples/game.rs) adds walking, jumping and throwing in about 100 lines. The same code runs
+in a window and in a browser.
+
+[The guide](docs/GUIDE.md) covers the rest: levels, textures, lights, shadows, mirrors, collision, browsers and speed.
 
 ## Good to know
 

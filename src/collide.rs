@@ -2,21 +2,22 @@
 //! and against one another.
 //!
 //! ```
-//! use glam::Vec3;
-//! use hotn::collide::{Body, World};
-//! # let floor = [[-9.0, 0.0, 9.0], [9.0, 0.0, 9.0], [9.0, 0.0, -9.0], [-9.0, 0.0, 9.0], [9.0, 0.0, -9.0], [-9.0, 0.0, -9.0]];
-//! # let vertices = floor.map(|p| hotn::gfx::LevelVertex::new(p, [0.0; 2], 0, [1.0; 3], [1.0; 3], 9.0, [0.0, 9.0], 0.0));
-//! # let indices = [0, 1, 2, 3, 4, 5];
-//! // The same lists that `Gfx::set_static` takes.
-//! let mut world = World::new(&vertices, &indices);
-//! world.bodies.push(Body::player(Vec3::new(0.0, 2.0, 0.0)));
+//! use hotn::prelude::*;
+//! // The same level that you draw.
+//! let level = Level::build(Light::day(), |b| b.block(vec3(0.0, -0.5, 0.0), vec3(20.0, 1.0, 20.0), WHITE, Vec3::ONE));
+//! let mut world = World::from_level(&level);
+//! let me = world.add(Body::player(vec3(0.0, 2.0, 0.0)));
 //! for _ in 0..120 {
 //!     world.step(1.0 / 60.0);
 //! }
 //! // It fell to the floor and stands there.
-//! assert!(world.bodies[0].grounded && world.bodies[0].foot().y.abs() < 0.01);
+//! assert!(world.bodies[me].grounded && world.bodies[me].foot().y.abs() < 0.01);
+//! // From now on, in every frame:
+//! world.bodies[me].walk(vec3(0.0, 0.0, -4.0));
+//! world.step(1.0 / 60.0);
 //! ```
 use crate::gfx::{LevelVertex, Vertex, SKY};
+use crate::mesh::Level;
 use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
 
@@ -34,6 +35,7 @@ pub struct Body {
     pub pos: Vec3,
     /// Metres per second.
     pub speed: Vec3,
+    /// Metres.
     pub radius: f32,
     /// From bottom to top, at least twice the radius.
     pub height: f32,
@@ -56,6 +58,7 @@ pub struct Body {
 }
 
 impl Body {
+    /// A ball that falls, bounces and rolls. Draw it with [`Builder::ball`](crate::mesh::Builder::ball).
     pub fn ball(pos: Vec3, radius: f32) -> Body {
         Body {
             pos, speed: Vec3::ZERO, radius, height: radius * 2.0, weight: radius.powi(3) * 400.0, bounce: 0.5, grip: 0.25, gravity: 1.0,
@@ -63,11 +66,33 @@ impl Body {
         }
     }
 
-    /// Someone 1.75 m tall whose feet are at `foot`. Set `speed.x` and `speed.z` to walk, and `speed.y` to jump.
+    /// Someone 1.75 m tall whose feet are at `foot`. Move them with
+    /// [`Body::walk`] and [`Body::jump`].
     pub fn player(foot: Vec3) -> Body {
         let mut b = Body { height: 1.75, weight: 80.0, bounce: 0.0, grip: 0.0, climb: 0.4, ..Body::ball(foot, 0.3) };
         b.pos.y += b.height / 2.0;
         b
+    }
+
+    /// Goes this way until the next call, in metres per second. Up and down stay as they are, so call it in every
+    /// frame, also with `Vec3::ZERO` to stop.
+    pub fn walk(&mut self, speed: Vec3) {
+        (self.speed.x, self.speed.z) = (speed.x, speed.z);
+    }
+
+    /// Jumps about `height` metres high with the usual gravity. Only from the ground: false if there is none.
+    pub fn jump(&mut self, height: f32) -> bool {
+        let stood = self.grounded;
+        if stood {
+            self.speed.y = (2.0 * 9.81 * height.max(0.0)).sqrt();
+            self.grounded = false;
+        }
+        stood
+    }
+
+    /// Where a player's eyes are, a little below the top.
+    pub fn eye(&self) -> Vec3 {
+        self.foot() + Vec3::Y * (self.height * 0.925)
     }
 
     /// The lowest point.
@@ -196,6 +221,9 @@ fn between(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, Vec3) {
 }
 
 /// Everything that can touch.
+///
+/// The level never moves. [`World::set_moving`] is for things that you move yourself, and `bodies` for what moves by
+/// itself.
 #[derive(Default)]
 pub struct World {
     /// Players, balls and whatever else moves by itself.
@@ -214,6 +242,17 @@ fn cell(p: Vec3) -> IVec3 {
 }
 
 impl World {
+    /// Makes everything in `level` solid.
+    pub fn from_level(level: &Level) -> World {
+        World::new(&level.vertices, &level.indices)
+    }
+
+    /// Adds a body, and returns its place in `bodies`.
+    pub fn add(&mut self, body: Body) -> usize {
+        self.bodies.push(body);
+        self.bodies.len() - 1
+    }
+
     /// Takes the level mesh, as `Gfx::set_static` does. All of it becomes solid.
     pub fn new(vertices: &[LevelVertex], indices: &[u32]) -> World {
         let mut w = World { gravity: 9.81, ..World::default() };
@@ -294,7 +333,7 @@ impl World {
         self.deepest(body).is_none_or(|t| t.depth < 1e-3)
     }
 
-    /// Moves everything on.
+    /// Moves everything on. Pass the seconds since the last frame; long ones are cut up as needed.
     pub fn step(&mut self, seconds: f32) {
         let seconds = seconds.clamp(0.0, 0.25);
         // Nobody may move further at once than half their radius, or they could jump over a wall.

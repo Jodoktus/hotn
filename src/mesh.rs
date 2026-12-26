@@ -3,29 +3,131 @@ use crate::{font, gfx::*};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 /// Light at one place, used to shade things that are not part of the map.
-#[derive(Clone, Copy)]
+///
+/// This light is worked out once, when a shape is built, and goes into its vertex colours. Lamps come on top.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
+    /// What reaches every side.
     pub ambient: Vec3,
+    /// Direction towards the sun or moon, of length 1. Give the same to
+    /// [`Globals::set_sun`](crate::gfx::Globals::set_sun) for shadows that fit.
     pub dir: Vec3,
+    /// What comes from there.
     pub color: Vec3,
 }
 
 impl Light {
+    /// Sun and a blue sky.
+    pub fn day() -> Light {
+        Light { ambient: Vec3::new(0.42, 0.47, 0.58), dir: Vec3::new(0.5, 0.75, 0.43).normalize(), color: Vec3::new(0.75, 0.68, 0.52) }
+    }
+
+    /// Hardly anything, so that lamps stand out.
+    pub fn night() -> Light {
+        Light { ambient: Vec3::new(0.045, 0.055, 0.1), dir: Vec3::new(-0.4, 0.8, 0.3).normalize(), color: Vec3::new(0.03, 0.04, 0.08) }
+    }
+
+    /// What reaches a surface that faces the direction `n`.
     pub fn at(&self, n: Vec3) -> Vec3 {
         self.ambient * (0.8 + 0.2 * n.y) + self.color * (0.15 + 0.85 * n.dot(self.dir).max(0.0))
     }
 }
 
+/// Everything that stands still. It goes to the graphics card once, and only what is in view gets drawn.
+///
+/// ```
+/// use hotn::prelude::*;
+/// let level = Level::build(Light::day(), |b| {
+///     b.block(vec3(0.0, -0.5, 0.0), vec3(20.0, 1.0, 20.0), WHITE, Vec3::ONE);
+///     b.block(vec3(0.0, 1.0, -5.0), vec3(6.0, 2.0, 0.3), WHITE, vec3(0.8, 0.4, 0.3));
+/// });
+/// // The same level is solid, too.
+/// let world = World::from_level(&level);
+/// ```
+///
+/// Load it with [`Gfx::set_level`], and draw it in each frame with [`Frame::draw_level`].
+#[derive(Clone, Debug, Default)]
+pub struct Level {
+    /// The corners.
+    pub vertices: Vec<LevelVertex>,
+    /// Three for each triangle. Keep neighbours close together in this list, because it is drawn in parts.
+    pub indices: Vec<u32>,
+}
+
+impl Level {
+    /// Collects everything that `shapes` builds.
+    pub fn build(light: Light, shapes: impl FnOnce(&mut Builder)) -> Level {
+        let mut out = vec![];
+        shapes(&mut Builder::new(&mut out, light));
+        Level::from_triangles(&out)
+    }
+
+    /// Makes a level of any triangles, such as a model that you loaded.
+    pub fn from_triangles(corners: &[Vertex]) -> Level {
+        Level { vertices: corners.iter().map(|v| (*v).into()).collect(), indices: (0..corners.len() as u32).collect() }
+    }
+}
+
+/// Builds shapes. Get one from [`Frame::shapes`] for things that move, or from [`Level::build`].
+///
+/// `tex` is a texture layer such as [`WHITE`](crate::font::WHITE), and can carry flags: `TILES | MIRROR`. `tint`
+/// multiplies its colour, but not under lamps: for things that lamps shine on, put the colour in the texture, with
+/// [`texture::plain`](crate::texture::plain).
 pub struct Builder<'a> {
+    /// Where the triangles go.
     pub out: &'a mut Vec<Vertex>,
+    /// Flags for everything that follows, such as [`EMISSIVE`].
     pub flags: u32,
+    /// The light that falls on it.
     pub light: Light,
     /// Texture repeats per metre.
     pub density: f32,
 }
 
-impl Builder<'_> {
-    /// Points counter-clockwise from the front.
+impl<'a> Builder<'a> {
+    /// Adds shapes to `out`, with textures that repeat every two metres.
+    pub fn new(out: &'a mut Vec<Vertex>, light: Light) -> Builder<'a> {
+        Builder { out, flags: 0, light, density: 0.5 }
+    }
+
+    /// A box that stands straight. For a turned one, use [`Builder::cube`].
+    pub fn block(&mut self, center: Vec3, size: Vec3, tex: u32, tint: Vec3) {
+        self.cube(&Mat4::IDENTITY, center, size, tex, tint);
+    }
+
+    /// A ball. The texture goes around it twice, so stripes and checks show how it rolls.
+    pub fn sphere(&mut self, m: &Mat4, radius: f32, tex: u32, tint: Vec3) {
+        const RINGS: usize = 7;
+        const SIDES: usize = 12;
+        use std::f32::consts::{PI, TAU};
+        let at = |ring: usize, side: usize| {
+            let (up, around) = ((ring as f32 / RINGS as f32 - 0.5) * PI, side as f32 / SIDES as f32 * TAU);
+            Vec3::new(up.cos() * around.sin(), up.sin(), up.cos() * around.cos()) * radius
+        };
+        let uv = |ring: usize, side: usize| Vec2::new(side as f32 / SIDES as f32 * 2.0, 1.0 - ring as f32 / RINGS as f32);
+        for ring in 0..RINGS {
+            for side in 0..SIDES {
+                let all = [(ring, side), (ring, side + 1), (ring + 1, side + 1), (ring + 1, side)];
+                // At the poles, one side has no length.
+                let used: &[usize] = match ring {
+                    0 => &[0, 2, 3],
+                    _ if ring == RINGS - 1 => &[0, 1, 2],
+                    _ => &[0, 1, 2, 3],
+                };
+                let points: Vec<Vec3> = used.iter().map(|i| at(all[*i].0, all[*i].1)).collect();
+                let uvs: Vec<Vec2> = used.iter().map(|i| uv(all[*i].0, all[*i].1)).collect();
+                self.face(m, &points, &uvs, tex, tint);
+            }
+        }
+    }
+
+    /// The ball that `body` is, turned as it rolled.
+    pub fn ball(&mut self, body: &crate::collide::Body, tex: u32, tint: Vec3) {
+        self.sphere(&Mat4::from_rotation_translation(body.turn, body.pos), body.radius, tex, tint);
+    }
+
+    /// A flat shape. The points go counter-clockwise as seen from the front, each with its place in the texture.
+    /// `m` moves and turns them.
     pub fn face(&mut self, m: &Mat4, pts: &[Vec3], uvs: &[Vec2], tex: u32, tint: Vec3) {
         let w: Vec<Vec3> = pts.iter().map(|p| m.transform_point3(*p)).collect();
         let n = (w[1] - w[0]).cross(w[2] - w[0]).normalize_or_zero();
@@ -37,6 +139,7 @@ impl Builder<'_> {
         }
     }
 
+    /// A box, moved and turned by `m`.
     pub fn cube(&mut self, m: &Mat4, center: Vec3, size: Vec3, tex: u32, tint: Vec3) {
         self.taper(m, center, size, Vec2::ONE, tex, tint);
     }
@@ -141,15 +244,23 @@ pub fn cone(out: &mut Vec<Vertex>, eye: Vec3, tip: Vec3, dir: Vec3, length: f32,
 }
 
 /// Interface drawing, in pixels of the small picture.
+///
+/// X goes right and Y goes down from the top left corner. The picture is about 270 pixels high, whatever the size of
+/// the window. Get one from [`Frame::overlay`].
 pub struct Ui<'a> {
+    /// Where the triangles go.
     pub out: &'a mut Vec<Vertex>,
+    /// Width of the small picture.
     pub w: f32,
+    /// Height of the small picture.
     pub h: f32,
 }
 
+/// Red, green, blue and alpha, from 0 to 1.
 pub type Rgba = [f32; 4];
 
 impl Ui<'_> {
+    /// A piece of a texture. `uv` is left, top, right and bottom of the piece, from 0 to 1.
     #[allow(clippy::too_many_arguments)]
     pub fn quad(&mut self, x: f32, y: f32, w: f32, h: f32, tex: u32, uv: [f32; 4], color: Rgba) {
         let q = [([x, y], [uv[0], uv[1]]), ([x, y + h], [uv[0], uv[3]]), ([x + w, y + h], [uv[2], uv[3]]), ([x + w, y], [uv[2], uv[1]])];
@@ -159,10 +270,12 @@ impl Ui<'_> {
         }
     }
 
+    /// A filled box.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgba) {
         self.quad(x.round(), y.round(), w.round(), h.round(), font::WHITE, [0.1, 0.1, 0.2, 0.2], color);
     }
 
+    /// The outline of a box, one pixel wide.
     pub fn frame(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgba) {
         self.rect(x, y, w, 1.0, color);
         self.rect(x, y + h - 1.0, w, 1.0, color);
@@ -170,10 +283,12 @@ impl Ui<'_> {
         self.rect(x + w - 1.0, y, 1.0, h, color);
     }
 
+    /// How wide `s` gets. A `scale` of 1 gives letters 7 pixels high.
     pub fn text_width(s: &str, scale: f32) -> f32 {
         (s.chars().count() as f32 * font::GLYPH_W as f32 - 1.0).max(0.0) * scale
     }
 
+    /// Plain text, with its top left corner at `x` and `y`. The font has capitals only.
     pub fn text(&mut self, x: f32, y: f32, scale: f32, color: Rgba, s: &str) {
         let (gw, gh, t) = (font::GLYPH_W as f32, font::GLYPH_H as f32, TEX_SIZE as f32);
         let (mut x, y) = (x.round(), y.round());
@@ -192,6 +307,7 @@ impl Ui<'_> {
         self.text(x, y, scale, color, s);
     }
 
+    /// A label in the middle of the picture, `y` pixels from the top.
     pub fn center(&mut self, y: f32, scale: f32, color: Rgba, s: &str) {
         let x = (self.w - Self::text_width(s, scale)) / 2.0;
         self.label(x, y, scale, color, s);

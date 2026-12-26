@@ -5,7 +5,7 @@
 use glam::{Mat4, Vec3, Vec4};
 use hotn::font::{self, WHITE};
 use hotn::gfx::{Frame, Gfx, LevelVertex, EMISSIVE, MIRROR, SOFT};
-use hotn::mesh::{sprite, Builder, Light, Ui};
+use hotn::mesh::{sprite, Builder, Level, Light, Ui};
 use std::time::Instant;
 
 const SIZE: (u32, u32) = (1920, 1080);
@@ -33,12 +33,8 @@ fn town() -> (Vec<LevelVertex>, Vec<u32>) {
             }
         }
     }
-    let level = out.iter().map(|v| {
-        let c = [v.color[0], v.color[1], v.color[2]];
-        LevelVertex::new(v.pos, v.uv, v.tex, c, c, 9.0, [0.0, 9.0], 0.0)
-    }).collect::<Vec<_>>();
-    let indices = (0..level.len() as u32).collect();
-    (level, indices)
+    let level = Level::from_triangles(&out);
+    (level.vertices, level.indices)
 }
 
 fn scene(f: &mut Frame, size: (f32, f32), indices: u32, t: f32, sun: bool, mirror: bool, lights: usize, fancy: bool) {

@@ -3,11 +3,11 @@
 //!     cargo run --release --example cube                 # in a window, Escape closes it
 //!     cargo run --release --example cube -- picture.png  # one picture, without a window
 //!
+//! It runs its own window. `hello.rs` leaves that to `hotn::app`, which is much shorter.
+//!
 //! `--validate` turns on Vulkan's validation layer.
-use glam::{Mat4, Vec3, Vec4};
-use hotn::font::{self, WHITE};
-use hotn::gfx::{Frame, Gfx, EMISSIVE, MIRROR, SOFT, TEX_SIZE};
-use hotn::mesh::{cone, sprite, Builder, Light, Ui};
+use hotn::font;
+use hotn::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -16,71 +16,38 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+/// The first texture after those of hotn itself.
 const TILES: u32 = font::COUNT as u32;
-const HALO: u32 = TILES + 1;
 const FLOOR: f32 = -1.2;
 
 fn textures() -> Vec<Vec<u8>> {
-    let paint = |f: &dyn Fn(usize, usize) -> [u8; 4]| -> Vec<u8> {
-        (0..TEX_SIZE * TEX_SIZE).flat_map(|i| f(i % TEX_SIZE, i / TEX_SIZE)).collect()
-    };
-    let mut all = font::textures();
-    all.push(paint(&|x, y| {
-        let v = if (x / 16 + y / 16) % 2 == 0 { 210 } else { 90 };
-        [v, v, v, 255]
-    }));
-    all.push(paint(&|x, y| {
-        let mid = TEX_SIZE as f32 / 2.0;
-        let v = (1.0 - ((x as f32 - mid).powi(2) + (y as f32 - mid).powi(2)).sqrt() / mid).max(0.0);
-        [255, 255, 255, (v * v * 255.0) as u8]
-    }));
-    all
+    vec![texture::checker([210; 3], [90; 3], 8)]
 }
 
 fn scene(f: &mut Frame, size: (f32, f32), gpu: &str, time: f32) {
     f.clear();
-    let eye = Vec3::new(0.0, 1.6, 4.5);
-    // Vulkan's Y points down, so the projection has to be flipped.
-    let flip = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
+    f.look(&Camera::new(vec3(0.0, 1.6, 4.5), Vec3::ZERO), size);
+    let sun = Light { ambient: Vec3::splat(0.12), dir: vec3(0.5, 0.8, 0.35).normalize(), color: vec3(0.4, 0.5, 0.7) };
     let g = &mut f.globals;
-    g.view_proj = flip * Mat4::perspective_rh(1.0, size.0 / size.1, 0.06, 500.0) * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
-    g.cam = [eye.x, eye.y, eye.z, time];
-    g.fog = [0.01, 0.015, 0.035, 0.0];
-    let lamp = Vec3::new((time * 1.3).cos() * 1.8, 0.9, (time * 1.3).sin() * 1.8);
-    g.add_light(lamp, 4.0, Vec3::new(2.0, 0.7, 0.2));
-    // Two spotlights that sweep over the floor from behind.
-    let spots = [(-3.2, Vec3::new(0.2, 0.9, 2.2)), (3.2, Vec3::new(1.8, 0.3, 1.6))].map(|(x, color)| {
-        let from = Vec3::new(x, 2.4, -2.6);
-        (from, Vec3::new(-x * 0.35 + (time * 0.8 + x).sin(), FLOOR, 0.4) - from, color)
-    });
-    for (from, dir, color) in spots {
-        g.add_spot(from, dir, 9.0, 0.3, color * 1.5);
-    }
+    g.set_time(time);
+    g.set_fog(vec3(0.01, 0.015, 0.035), 10.0, 60.0);
     g.set_shading(0.9, 0.8, 40.0);
     g.set_bloom(0.9, 0.55);
+    g.set_sun(sun.dir, Vec3::ZERO, 8.0, 0.75);
+    g.set_mirror(vec3(0.0, FLOOR, 0.0), Vec3::Y, 0.7);
 
-    let sun = Vec3::new(0.5, 0.8, 0.35);
-    g.set_sun(sun, Vec3::ZERO, 8.0, 0.75);
-    g.set_mirror(Vec3::new(0.0, FLOOR, 0.0), Vec3::Y, 0.7);
-
-    let light = Light { ambient: Vec3::splat(0.12), dir: sun.normalize(), color: Vec3::new(0.4, 0.5, 0.7) };
-    let mut b = Builder { out: &mut f.solid, flags: MIRROR, light, density: 0.5 };
-    b.cube(&Mat4::IDENTITY, Vec3::new(0.0, FLOOR - 0.1, 0.0), Vec3::new(9.0, 0.2, 9.0), TILES, Vec3::ONE);
-    b.flags = 0;
+    let mut shapes = f.shapes(sun);
+    shapes.block(vec3(0.0, FLOOR - 0.1, 0.0), vec3(9.0, 0.2, 9.0), TILES | MIRROR, Vec3::ONE);
     let turn = Mat4::from_rotation_y(time * 0.7) * Mat4::from_rotation_x(time * 0.4);
-    b.cube(&turn, Vec3::ZERO, Vec3::splat(1.3), TILES, Vec3::new(1.0, 0.45, 0.4));
+    shapes.cube(&turn, Vec3::ZERO, Vec3::splat(1.3), TILES, vec3(1.0, 0.45, 0.4));
 
-    let forward = -eye.normalize();
-    let right = forward.cross(Vec3::Y).normalize();
-    let up = right.cross(forward);
-    for (from, dir, color) in spots {
-        cone(&mut f.add, eye, from, dir, 5.5, 0.3, WHITE | SOFT | EMISSIVE, (color * 0.35).extend(1.0));
-        sprite(&mut f.add, right, up, from, 0.4, 0.0, HALO | SOFT | EMISSIVE, color.extend(1.0));
+    f.lamp(vec3((time * 1.3).cos() * 1.8, 0.9, (time * 1.3).sin() * 1.8), 4.0, vec3(2.0, 0.7, 0.2));
+    // Two spotlights that sweep over the floor from behind.
+    for (x, color) in [(-3.2, vec3(0.1, 0.5, 1.3)), (3.2, vec3(1.1, 0.2, 1.0))] {
+        f.spotlight(vec3(x, 2.4, -2.6), vec3(-x * 0.35 + (time * 0.8 + x).sin(), FLOOR, 0.4), 0.3, color);
     }
-    sprite(&mut f.add, right, up, lamp, 0.5, 0.0, HALO | SOFT | EMISSIVE, Vec4::new(2.0, 0.8, 0.3, 1.0));
-    sprite(&mut f.add, right, up, lamp, 0.05, 0.0, WHITE | SOFT | EMISSIVE, Vec4::ONE);
 
-    let mut ui = Ui { out: &mut f.ui, w: size.0, h: size.1 };
+    let mut ui = f.overlay(size);
     ui.center(12.0, 2.0, [1.0, 0.8, 0.4, 1.0], "hotn");
     ui.label(8.0, size.1 - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], gpu);
 }
@@ -88,7 +55,7 @@ fn scene(f: &mut Frame, size: (f32, f32), gpu: &str, time: f32) {
 fn picture(path: &str, validate: bool) -> Result<(), String> {
     const SIZE: (u32, u32) = (1280, 720);
     let mut gfx = Gfx::new(None::<&Window>, SIZE, true, validate)?;
-    gfx.set_textures(&textures())?;
+    gfx.load_textures(&textures())?;
     let mut frame = Frame::default();
     scene(&mut frame, gfx.small_size(), &gfx.gpu_name, 0.9);
     let rgba = gfx.draw(&mut frame, true)?.ok_or("no picture")?;
@@ -113,7 +80,7 @@ impl Shell {
         let window = Arc::new(el.create_window(Window::default_attributes().with_title("hotn")).map_err(|e| e.to_string())?);
         let size = window.inner_size();
         let mut gfx = Gfx::new(Some(&*window), (size.width, size.height), true, self.validate)?;
-        gfx.set_textures(&textures())?;
+        gfx.load_textures(&textures())?;
         (self.gfx, self.window) = (Some(gfx), Some(window));
         Ok(())
     }

@@ -13,6 +13,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers vulkan-validationlayers
       - run: cargo test --release --locked
       - run: cargo build --release --locked --examples
+      # Without the window, and with documentation that is complete.
+      - run: cargo build --release --locked --lib --no-default-features
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
   browser:
     runs-on: ubuntu-latest
     steps:

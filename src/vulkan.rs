@@ -59,6 +59,9 @@ struct Sized {
     offscreen: Option<Image>,
 }
 
+/// The renderer. It draws a [`Frame`] in a window, or into memory.
+///
+/// [`crate::app`] makes one for you. Otherwise use [`Gfx::for_window`] or [`Gfx::offscreen`].
 pub struct Gfx {
     _entry: Entry,
     instance: Instance,
@@ -95,6 +98,7 @@ pub struct Gfx {
     want: (u32, u32),
     vsync: bool,
     dirty: bool,
+    /// What the graphics card is called.
     pub gpu_name: String,
 }
 
@@ -122,8 +126,43 @@ mod pipe {
     pub const DOWN: usize = 15;
 }
 
+/// Stands for a window where there is none.
+enum NoWindow {}
+
+impl HasWindowHandle for NoWindow {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        match *self {}
+    }
+}
+
+impl HasDisplayHandle for NoWindow {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        match *self {}
+    }
+}
+
 impl Gfx {
-    /// With `window` it draws there, and the window has to outlive the `Gfx`. Without, it draws off screen at `size`.
+    /// Draws in `window`, which has to outlive the `Gfx`. `size` is in real pixels. It waits for the screen;
+    /// [`Gfx::set_vsync`] changes that.
+    pub fn for_window(window: &(impl HasWindowHandle + HasDisplayHandle), size: (u32, u32)) -> R<Gfx> {
+        Gfx::new(Some(window), size, true, false)
+    }
+
+    /// Draws into memory, without a window. Get the result with [`Gfx::picture`].
+    pub fn offscreen(size: (u32, u32)) -> R<Gfx> {
+        Gfx::new(None::<&NoWindow>, size, false, false)
+    }
+
+    /// Draws one frame and returns it as RGBA8, row by row from the top. Only for a `Gfx` without a window.
+    pub fn picture(&mut self, frame: &mut Frame) -> R<Vec<u8>> {
+        if self.window.is_some() {
+            return Err("a picture can only be returned without a window".into());
+        }
+        self.draw(frame, true)?.ok_or_else(|| "no picture".into())
+    }
+
+    /// With all options. With `window` it draws there, and the window has to outlive the `Gfx`. Without, it draws
+    /// off screen at `size`. With `validate`, Vulkan's validation layer checks every call, if it is installed.
     pub fn new(
         window: Option<&(impl HasWindowHandle + HasDisplayHandle)>,
         size: (u32, u32),
@@ -309,16 +348,17 @@ impl Gfx {
             gfx.make_frames()?;
             gfx.make_shadow(shadow_format)?;
             gfx.make_sized()?;
-            gfx.set_textures(&[vec![255; TEX_SIZE * TEX_SIZE * 4]])?;
+            gfx.set_textures(&crate::font::textures())?;
             Ok(gfx)
         }
     }
 
-    /// Size of the small picture in pixels. Interface coordinates use this.
+    /// Width and height of the small picture in pixels. Interface coordinates use this.
     pub fn small_size(&self) -> (f32, f32) {
         (self.sized.small.width as f32, self.sized.small.height as f32)
     }
 
+    /// Tells it the new size of the window, in real pixels.
     pub fn resize(&mut self, w: u32, h: u32) {
         if (w, h) != self.want {
             self.want = (w, h);
@@ -326,6 +366,7 @@ impl Gfx {
         }
     }
 
+    /// Whether to wait for the screen, which avoids torn pictures.
     pub fn set_vsync(&mut self, on: bool) {
         if on != self.vsync {
             self.vsync = on;
@@ -601,8 +642,10 @@ impl Gfx {
         Ok(())
     }
 
-    /// Replaces the texture array. Every layer is TEX_SIZE square RGBA8.
+    /// Replaces all textures, also the ones that come with hotn: start with [`crate::font::textures`] to keep
+    /// text working. [`Gfx::load_textures`] does that for you. Every layer is `TEX_SIZE` square RGBA8.
     pub fn set_textures(&mut self, layers: &[Vec<u8>]) -> R<()> {
+        crate::gfx::check_layers(layers)?;
         unsafe {
             let _ = self.dev.device_wait_idle();
             let mips = TEX_SIZE.ilog2() + 1;
@@ -674,7 +717,7 @@ impl Gfx {
         Ok(out)
     }
 
-    /// Replaces the level mesh. `Frame::level` says which parts of it to draw.
+    /// Replaces the level mesh. `Frame::level` says which parts of it to draw. [`Gfx::set_level`] is easier.
     pub fn set_static(&mut self, vertices: &[LevelVertex], indices: &[u32]) -> R<()> {
         unsafe {
             let _ = self.dev.device_wait_idle();
@@ -692,7 +735,8 @@ impl Gfx {
         }
     }
 
-    /// Draws one frame. `capture` returns the finished picture as RGBA8, and works off screen only.
+    /// Draws one frame. `capture` returns the finished picture as RGBA8, and works off screen only. There,
+    /// [`Gfx::picture`] is easier.
     pub fn draw(&mut self, frame: &mut Frame, capture: bool) -> R<Option<Vec<u8>>> {
         unsafe {
             if self.dirty || self.sized.extent.width == 0 {
