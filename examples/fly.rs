@@ -421,7 +421,9 @@ fn main() {
     let first = SCENES.iter().position(|s| hash.strip_prefix('#') == Some(s.0)).unwrap_or(0);
     match EventLoop::with_user_event().build() {
         Ok(el) => {
-            el.set_control_flow(ControlFlow::Poll);
+            // Each frame asks for the next one. `Poll` would ask thousands of times in between, and Firefox
+            // then hardly gets to show any.
+            el.set_control_flow(ControlFlow::Wait);
             let fly = Fly::new(el.create_proxy(), first);
             el.spawn_app(fly);
         }
