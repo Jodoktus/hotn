@@ -1,4 +1,4 @@
-//! Six small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
+//! Seven small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
 //!
 //!     cargo run --release --example gallery -- pictures  # the folder to save them in
 mod scenes;

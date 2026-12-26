@@ -10,6 +10,8 @@
 | ![A cabin in the snow at night](docs/images/snow.png) | ![A street at night, with neon signs and lit windows mirrored in the wet road](docs/images/street.png) |
 | ![Glowing cubes over dark water](docs/images/neon.png) | ![A hall that turns into a green and black chessboard](docs/images/infection.png) |
 
+![Green signs falling like rain over a wet floor, and spelling HOTN](docs/images/rain.png)
+
 ## What it does
 
 - **Old look:** big square pixels, 15-bit colour with dithering, scanlines, tearing and other screen damage
@@ -29,14 +31,15 @@ cd hotn
 cargo run --release --example fly
 ```
 
-This flies through the scenes above. WASD moves, dragging looks around, 1 to 7 change the scene, and F hides the frame rate.
+This flies through the scenes above. WASD moves, dragging looks around, 1 to 8 change the scene, and F hides the frame rate.
 
 For the big one, start with `cargo run --release --example fly city`: a minute-long flight through a night city with a river,
 traffic, trains and an airship. Take over whenever you like, and press C to hand the camera back.
+For falling code that spells words, use `fly rain` instead.
 
 | Example | What it does |
 |---|---|
-| `fly` | Fly through six scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
+| `fly` | Fly through seven scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
 | `cube` | The smallest complete program, a good place to start reading |
 | `gallery -- pictures` | Saves all scenes as pictures in the folder `pictures` |
 | `bench` | Measures milliseconds per frame |

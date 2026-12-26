@@ -3,7 +3,7 @@
 //!     cargo run --release --example fly     # in a window
 //!     examples/web/build.sh                 # makes a page for browsers
 //!
-//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 7, Tab or the
+//! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 8, Tab or the
 //! arrows at the top change the scene. In the city, the camera flies by itself until you take over, and C
 //! hands it back. F hides or shows the frame rate. On a touch screen, drag on the left half to move.
 mod scenes;
@@ -250,7 +250,7 @@ impl Fly {
         }
         // In the city it would be in the way of the whole flight.
         if self.idle && w > 350.0 && (SCENES[self.scene].0 != "city" || self.flight.elapsed().as_secs_f32() < 6.0) {
-            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-7 for the scene, f for fps");
+            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-8 for the scene, f for fps");
         }
         gfx.draw(&mut s.frame, false)?;
         self.rate.work += now.elapsed().as_secs_f32();
@@ -341,8 +341,9 @@ impl ApplicationHandler<Ready> for Fly {
                 if !self.keys.insert(key) {
                     return;
                 }
-                const DIGITS: [KeyCode; 7] = [
+                const DIGITS: [KeyCode; 8] = [
                     KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7,
+                    KeyCode::Digit8,
                 ];
                 match key {
                     KeyCode::Escape if cfg!(not(target_arch = "wasm32")) => el.exit(),
