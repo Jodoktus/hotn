@@ -161,6 +161,8 @@ let mut gfx = hotn::gfx::Gfx::for_canvas(canvas, (width, height)).await?; // a w
 ```
 
 - `draw` cannot return the picture, and `set_vsync` changes nothing.
+- `set_stretched(true)` lets the browser do most of the scaling, which is much faster without a graphics card. The canvas
+  then needs a size in CSS and `image-rendering: pixelated`.
 - With winit, use `ControlFlow::Wait` and `request_redraw` after each frame. `Poll` makes Firefox several times slower.
 - The shaders are the same files. `build.rs` lists the few lines that differ, and stops if it cannot find one of them.
 - `examples/web/build.sh` makes one page out of `examples/fly.rs` that needs no server or other files. It asks for

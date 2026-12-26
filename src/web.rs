@@ -67,6 +67,7 @@ pub struct Gfx {
     solid_layers: Vec<bool>,
     want: (u32, u32),
     dirty: bool,
+    stretched: bool,
     pub gpu_name: String,
 }
 
@@ -213,7 +214,7 @@ impl Gfx {
             solid_layers: without_holes(&white),
             sized: Sized::new(&dev, 1, 1),
             surface, config, layouts, groups: vec![], uniforms, vertices, sampler, nearer, level: None, chunks: Chunks::default(),
-            want: size, dirty: true, gpu_name, dev, queue,
+            want: size, dirty: true, stretched: false, gpu_name, dev, queue,
         };
         gfx.bind();
         gfx.make_sized();
@@ -223,6 +224,14 @@ impl Gfx {
     /// Size of the small picture in pixels. Interface coordinates use this.
     pub fn small_size(&self) -> (f32, f32) {
         (self.sized.small.0 as f32, self.sized.small.1 as f32)
+    }
+
+    /// Lets the browser do most of the scaling, which is much faster where there is no graphics card. The canvas
+    /// then has fewer pixels than `resize` asks for, so the page has to give it a size in CSS, together with
+    /// `image-rendering: pixelated`.
+    pub fn set_stretched(&mut self, stretched: bool) {
+        self.dirty |= stretched != self.stretched;
+        self.stretched = stretched;
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -242,9 +251,15 @@ impl Gfx {
         if w == 0 || h == 0 {
             return;
         }
-        (self.config.width, self.config.height) = (w, h);
-        self.surface.configure(&self.dev, &self.config);
         self.sized = Sized::new(&self.dev, w, h);
+        let mut out = (w, h);
+        if self.stretched && self.sized.scale > 2 {
+            // Two pixels for each one of the small picture are enough, also for the scanlines.
+            self.sized.scale = 2;
+            out = (self.sized.small.0 * 2, self.sized.small.1 * 2);
+        }
+        (self.config.width, self.config.height) = out;
+        self.surface.configure(&self.dev, &self.config);
         self.bind();
         self.dirty = false;
     }

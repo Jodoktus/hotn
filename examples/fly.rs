@@ -241,6 +241,8 @@ impl Fly {
         let mut gfx = ready?;
         gfx.set_textures(&scenes::textures())?;
         println!("{}", gfx.gpu_name);
+        #[cfg(target_arch = "wasm32")]
+        gfx.set_stretched(true);
         self.gfx = Some(gfx);
         (self.start, self.last) = (Instant::now(), Instant::now());
         tell("");
