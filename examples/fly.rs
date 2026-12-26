@@ -4,7 +4,8 @@
 //!     examples/web/build.sh                 # makes a page for browsers
 //!
 //! WASD to move, Q and E for down and up, Shift to go faster, drag to look around. 1 to 6, Tab or the
-//! arrows at the top change the scene. On a touch screen, drag on the left half to move.
+//! arrows at the top change the scene. F hides or shows the frame rate. On a touch screen, drag on the left
+//! half to move.
 mod scenes;
 use glam::{Vec2, Vec3};
 use hotn::gfx::{Frame, Gfx};
@@ -28,6 +29,33 @@ struct Finger {
     moves: bool,
 }
 
+/// Counts frames, and gives the numbers twice a second so that they can be read.
+#[derive(Default)]
+struct Rate {
+    frames: u32,
+    seconds: f32,
+    slowest: f32,
+    /// Frames per second, and the longest wait for one in milliseconds.
+    shown: Option<(f32, f32)>,
+}
+
+impl Rate {
+    fn add(&mut self, seconds: f32) {
+        // The window was hidden for a while, which says nothing about the speed.
+        if seconds > 1.0 {
+            *self = Rate::default();
+            return;
+        }
+        self.frames += 1;
+        self.seconds += seconds;
+        self.slowest = self.slowest.max(seconds);
+        if self.seconds >= 0.5 {
+            let shown = Some((self.frames as f32 / self.seconds, self.slowest * 1000.0));
+            *self = Rate { shown, ..Rate::default() };
+        }
+    }
+}
+
 struct Fly {
     // Holds the Vulkan surface, so it has to be dropped before the window.
     gfx: Option<Gfx>,
@@ -47,6 +75,8 @@ struct Fly {
     idle: bool,
     start: Instant,
     last: Instant,
+    rate: Rate,
+    show_rate: bool,
     error: Option<String>,
 }
 
@@ -55,7 +85,7 @@ impl Fly {
         let mut f = Fly {
             gfx: None, window: None, proxy, scene: 0, loaded: false, eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0,
             keys: HashSet::new(), mouse: Vec2::ZERO, dragging: false, fingers: HashMap::new(), idle: true,
-            start: Instant::now(), last: Instant::now(), error: None,
+            start: Instant::now(), last: Instant::now(), rate: Rate::default(), show_rate: true, error: None,
         };
         f.go_to(scene);
         f
@@ -137,8 +167,11 @@ impl Fly {
     }
 
     fn draw(&mut self) -> Result<(), String> {
-        let seconds = self.last.elapsed().as_secs_f32().min(0.1);
-        self.last = Instant::now();
+        let now = Instant::now();
+        let seconds = now.duration_since(self.last).as_secs_f32();
+        self.last = now;
+        self.rate.add(seconds);
+        let seconds = seconds.min(0.1);
         self.walk(seconds);
         let time = self.start.elapsed().as_secs_f32();
         if self.idle {
@@ -163,8 +196,21 @@ impl Fly {
         ui.center(10.0, 1.0, [1.0, 0.85, 0.5, 1.0], name);
         ui.label(w / 2.0 - 50.0, 10.0, 1.0, [1.0; 4], "<");
         ui.label(w / 2.0 + 45.0, 10.0, 1.0, [1.0; 4], ">");
-        if self.idle && w > 300.0 {
-            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-6 for the scene");
+        if let (true, Some((fps, slowest))) = (self.show_rate, self.rate.shown) {
+            // Below the name where there is no room beside it.
+            let y = if w > 300.0 { 10.0 } else { 26.0 };
+            // What follows is about the driver, and long.
+            let gpu = gfx.gpu_name.split(['(', ',']).next().unwrap_or("").trim();
+            let lines = [format!("{fps:.0} fps"), format!("slowest {slowest:.1} ms"), gpu.to_string()];
+            let wide = lines.iter().map(|l| Ui::text_width(l, 1.0)).fold(0.0, f32::max);
+            ui.rect(4.0, y - 4.0, wide + 8.0, 37.0, [0.0, 0.0, 0.0, 0.6]);
+            for (i, line) in lines.iter().enumerate() {
+                let color = if i == 0 { [0.5, 1.0, 0.6, 1.0] } else { [0.8, 0.8, 0.8, 1.0] };
+                ui.label(8.0, y + i as f32 * 11.0, 1.0, color, line);
+            }
+        }
+        if self.idle && w > 350.0 {
+            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, 1-6 for the scene, f for fps");
         }
         gfx.draw(&mut s.frame, false).map(|_| ())
     }
@@ -256,6 +302,7 @@ impl ApplicationHandler<Ready> for Fly {
                 match key {
                     KeyCode::Escape if cfg!(not(target_arch = "wasm32")) => el.exit(),
                     KeyCode::Tab => self.go_to(self.scene + 1),
+                    KeyCode::KeyF => self.show_rate = !self.show_rate,
                     _ => if let Some(i) = DIGITS.iter().position(|d| *d == key) {
                         self.go_to(i);
                     }

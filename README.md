@@ -28,7 +28,7 @@ cd hotn
 cargo run --release --example fly
 ```
 
-This flies through the scenes above. WASD moves, dragging looks around, and 1 to 6 change the scene.
+This flies through the scenes above. WASD moves, dragging looks around, 1 to 6 change the scene, and F hides the frame rate.
 
 | Example | What it does |
 |---|---|
