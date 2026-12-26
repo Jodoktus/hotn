@@ -18,6 +18,8 @@
 
 ![A sunny yard with striped balls, coloured stairs, slopes and a turning arm](docs/images/play.png)
 
+![Two fighters on a wooden stage at sunset, one kicking the other](docs/images/fight.png)
+
 ## What it does
 
 - **Old look:** big square pixels, 15-bit colour with dithering, scanlines, tearing and other screen damage
@@ -44,11 +46,11 @@ tap throws a ball. G switches between walking and flying, the number keys change
 For the big one, start with `cargo run --release --example fly city`: a minute-long flight through a night city with a river,
 traffic, trains and an airship. Take over whenever you like, and press C to hand the camera back.
 For falling code that spells words, use `fly rain` instead, and `fly walk` for a walk in the rain.
-`fly play` is a yard full of balls, stairs and slopes to try the collision.
+`fly play` is a yard full of balls, stairs and slopes to try the collision, and `fly fight` is a duel at sunset.
 
 | Example | What it does |
 |---|---|
-| `fly` | Walk or fly through nine scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
+| `fly` | Walk or fly through ten scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
 | `hello` | The smallest program, a good place to start reading |
 | `game` | A small game to build on: walk, jump and throw balls |
 | `cube` | Lights, a mirror and a shadow, in a window of its own instead of `hotn::app` |

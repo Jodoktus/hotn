@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hotn: hack old things new</title>
-<meta name="description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through ten scenes in your browser.">
+<meta name="description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through eleven scenes in your browser.">
 <meta name="theme-color" content="#241a3f">
 <meta property="og:title" content="hotn: hack old things new">
-<meta property="og:description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through ten scenes in your browser.">
+<meta property="og:description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through eleven scenes in your browser.">
 <meta property="og:image" content="https://jodoktus.github.io/hotn/city.png">
 <meta property="og:url" content="https://jodoktus.github.io/hotn/">
 <meta property="og:type" content="website">
@@ -52,9 +52,12 @@
     object-position: 50% 30%; transform: scaleY(-1); filter: url(#ripple) brightness(.5) saturate(1.2);
     mask-image: linear-gradient(to top, #000 0, rgb(0 0 0 / .55) 45%, transparent 92%); }
   h2 { margin: 0 0 1.4rem; font: 400 clamp(1.5rem, 3.4vw, 2.3rem)/1.15 hotn, monospace; color: var(--window); }
-  .scenes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1.1rem; margin: 0; padding: 0; list-style: none; }
+  .scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.1rem; margin: 0; padding: 0; list-style: none; }
   .scenes button { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
   .scenes img { width: 100%; height: auto; aspect-ratio: 16/9; outline: 3px solid transparent; outline-offset: 0; }
+  /* Eleven scenes fill the rows when the first is as wide as two. */
+  .scenes li:first-child { grid-column: span 2; }
+  .scenes li:first-child img { aspect-ratio: 32.8 / 9; object-fit: cover; object-position: 50% 40%; }
   .scenes button:hover img { outline-color: var(--glass); }
   .scenes [aria-pressed=true] img { outline-color: var(--window); }
   .scenes span { display: block; margin-top: .45rem; line-height: 1.35; }
@@ -99,6 +102,7 @@
   <h2 id="pick">Pick a scene</h2>
   <ul class="scenes" id="scenes">
     <li><button data-scene="city"><img src="scenes/city.png" width="480" height="270" alt=""><span>City, a minute-long flight</span></button></li>
+    <li><button data-scene="fight"><img src="scenes/fight.png" width="480" height="270" alt=""><span>Duel at sunset</span></button></li>
     <li><button data-scene="walk"><img src="scenes/walk.png" width="480" height="270" alt=""><span>A walk in the rain</span></button></li>
     <li><button data-scene="play"><img src="scenes/play.png" width="480" height="270" alt=""><span>Yard full of balls</span></button></li>
     <li><button data-scene="rain"><img src="scenes/rain.png" width="480" height="270" alt=""><span>Rain made of code</span></button></li>

@@ -12,7 +12,7 @@ use glam::{Vec2, Vec3};
 use hotn::gfx::{Frame, Gfx};
 use hotn::mesh::Ui;
 use scenes::play::Game;
-use scenes::{city, walk, Shot, SCENES};
+use scenes::{city, fight, walk, Shot, SCENES};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use web_time::Instant;
@@ -84,7 +84,7 @@ struct Fly {
     /// Looks around by itself until someone takes over.
     idle: bool,
     start: Instant,
-    /// When the flight through the city began.
+    /// When the flight through the city or the fight began.
     flight: Instant,
     last: Instant,
     rate: Rate,
@@ -121,6 +121,7 @@ impl Fly {
         match SCENES[self.scene].0 {
             "city" => Some(city::flight(self.flight.elapsed().as_secs_f32())),
             "walk" => Some(walk::follow(time)).map(|(eye, ahead)| (eye, ahead, 0.0)),
+            "fight" => Some(fight::watch(time)),
             _ => None,
         }
     }
@@ -235,7 +236,9 @@ impl Fly {
         self.rate.add(seconds);
         let seconds = seconds.min(0.1);
         self.walk(seconds);
-        let time = self.start.elapsed().as_secs_f32();
+        // A fight starts with the first round.
+        let fight = SCENES[self.scene].0 == "fight";
+        let time = if fight { self.flight } else { self.start }.elapsed().as_secs_f32();
         let guide = self.guide(time);
         if let (true, Some((eye, d, roll))) = (self.idle, guide) {
             (self.eye, self.yaw, self.pitch, self.roll) = (eye, d.x.atan2(-d.z), d.y.asin(), roll);
@@ -301,8 +304,9 @@ impl Fly {
             }
         }
         if self.idle && w > 350.0 && (guide.is_none() || self.flight.elapsed().as_secs_f32() < 6.0) {
-            ui.center(h - 30.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, click to throw a ball");
-            ui.center(h - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "space to jump, g to fly, 0-9 for the scene");
+            let low = if fight { h - 48.0 } else { h };
+            ui.center(low - 30.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, click to throw a ball");
+            ui.center(low - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "space to jump, g to fly, 0-9 for the scene");
         }
         gfx.draw(&mut s.frame, false)?;
         self.rate.work += now.elapsed().as_secs_f32();

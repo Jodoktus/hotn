@@ -1,11 +1,11 @@
-//! Nine small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
+//! Ten small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
 //!
 //!     cargo run --release --example gallery -- pictures  # the folder to save them in
 mod scenes;
 use hotn::gfx::Gfx;
 use hotn::mesh::Ui;
 use scenes::play::Game;
-use scenes::{Shot, SCENES};
+use scenes::{fight, Shot, SCENES};
 
 const SIZE: (u32, u32) = (1920, 1080);
 
@@ -17,7 +17,12 @@ fn main() -> Result<(), String> {
     gfx.set_textures(&scenes::textures())?;
     let size = gfx.small_size();
     for (name, eye, at, scene) in SCENES {
-        let shot = Shot { size, time: 3.0, eye, ahead: (at - eye).normalize(), roll: 0.0, moving_only: false };
+        let mut shot = Shot { size, time: 3.0, eye, ahead: (at - eye).normalize(), roll: 0.0, moving_only: false };
+        if name == "fight" {
+            // In the middle of a kick.
+            shot.time = 37.05 * fight::BEAT;
+            (shot.eye, shot.ahead, shot.roll) = fight::watch(shot.time);
+        }
         let mut s = scene(&shot);
         let level = s.level();
         gfx.set_static(&level.0, &level.1)?;

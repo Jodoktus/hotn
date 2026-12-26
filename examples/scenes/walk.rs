@@ -7,7 +7,7 @@ use super::*;
 /// The layer after those of the rain: all plain colours, in a grid.
 const DYES: u32 = HALO + 7;
 /// One head for each colour of skin, and then the first with its eyes shut.
-const HEADS: u32 = DYES + 1;
+pub(super) const HEADS: u32 = DYES + 1;
 /// One coat for each of its colours.
 const COATS: u32 = HEADS + SKIN.len() as u32 + 1;
 
@@ -79,7 +79,7 @@ pub fn textures() -> Vec<Vec<u8>> {
 }
 
 /// Gives what was built since `from` a plain colour.
-fn dye(b: &mut Builder, from: usize, color: usize) {
+pub(super) fn dye(b: &mut Builder, from: usize, color: usize) {
     for p in &mut b.out[from..] {
         let at = |uv: f32, cell: usize| (cell as f32 + 0.15 + 0.7 * uv.rem_euclid(1.0)) / 4.0;
         (p.uv, p.tex) = ([at(p.uv[0], color % 4), at(p.uv[1], color / 4)], DYES);
@@ -104,12 +104,12 @@ pub type Path<'a> = &'a dyn Fn(f32) -> (Vec3, Vec3);
 
 /// Length of a step in metres, for someone 1.78 m tall.
 pub const STEP: f32 = 0.65;
-const THIGH: f32 = 0.44;
-const SHIN: f32 = 0.43;
+pub(super) const THIGH: f32 = 0.44;
+pub(super) const SHIN: f32 = 0.43;
 /// How far the hips can be from the ankle.
 pub const LEG: f32 = THIGH + SHIN;
 /// The ankle is this far above the sole.
-const ANKLE: f32 = 0.085;
+pub(super) const ANKLE: f32 = 0.085;
 /// How much of a step the feet are on the ground before and after the hips pass them. Above a half, both feet
 /// are down for a moment, which makes it walking and not running.
 const DOWN: f32 = 0.6;
@@ -162,7 +162,7 @@ pub fn hips(steps: f32) -> f32 {
 }
 
 /// Where a joint between two bones goes, bent towards `to`.
-fn joint(a: Vec3, b: Vec3, first: f32, second: f32, to: Vec3) -> Vec3 {
+pub(super) fn joint(a: Vec3, b: Vec3, first: f32, second: f32, to: Vec3) -> Vec3 {
     let far = a.distance(b).clamp(0.05, (first + second) * 0.999);
     let dir = (b - a).normalize();
     let along = (first * first - second * second + far * far) / (2.0 * far);
@@ -173,7 +173,7 @@ fn joint(a: Vec3, b: Vec3, first: f32, second: f32, to: Vec3) -> Vec3 {
 /// A skin around rings from low to high: height, how far forward, half the width and half the depth. The
 /// texture goes around once, with its middle in front. `gap` leaves out sides in front. With a negative width,
 /// it is seen from the inside.
-fn loft(b: &mut Builder, m: &Mat4, rings: &[(f32, f32, f32, f32)], sides: usize, gap: usize, tex: u32, tint: Vec3) {
+pub(super) fn loft(b: &mut Builder, m: &Mat4, rings: &[(f32, f32, f32, f32)], sides: usize, gap: usize, tex: u32, tint: Vec3) {
     let low = rings[0].0;
     let high = rings[rings.len() - 1].0;
     let at = |r: (f32, f32, f32, f32), i: usize| {
@@ -202,7 +202,7 @@ fn loft(b: &mut Builder, m: &Mat4, rings: &[(f32, f32, f32, f32)], sides: usize,
 }
 
 /// An arm or a leg between two joints, `from` and `to` being half as thick as the limb is there.
-fn limb(b: &mut Builder, a: Vec3, z: Vec3, from: f32, to: f32, right: Vec3, color: usize) {
+pub(super) fn limb(b: &mut Builder, a: Vec3, z: Vec3, from: f32, to: f32, right: Vec3, color: usize) {
     let start = b.out.len();
     let up = (a - z).normalize();
     let back = right.cross(up).normalize();
