@@ -190,3 +190,7 @@ cone(&mut frame.add, eye, from, direction, 5.5, 0.3, WHITE | SOFT | EMISSIVE, ve
 chessboard. Everything about it is off by default. The names are kept so that the game's code still fits.
 A `LevelVertex` has a life: it is drawn from one level of ruin up to another, so one mesh can hold a place
 both whole and ruined. For a plain mesh, use a life of `[0.0, 9.0]` and a `turn` of `9.0`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

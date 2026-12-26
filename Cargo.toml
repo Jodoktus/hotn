@@ -3,6 +3,7 @@ name = "hotn"
 version = "0.1.0"
 edition = "2021"
 description = "Small Vulkan 1.0 renderer with a low-resolution retro look, which also runs in browsers"
+license = "MIT"
 build = "build.rs"
 publish = false
 
