@@ -45,7 +45,8 @@ hotn = { git = "https://github.com/Jodoktus/hotn" }
 ```
 
 ```rust
-let mut gfx = hotn::gfx::Gfx::new(Some(&window), (1280, 720), true, false)?; // size, vsync, validate
+// Window, size, vsync, Vulkan's validation layer.
+let mut gfx = hotn::gfx::Gfx::new(Some(&window), (1280, 720), true, false)?;
 gfx.set_textures(&hotn::font::textures())?;
 
 let mut frame = hotn::gfx::Frame::default();
