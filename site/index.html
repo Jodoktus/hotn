@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hotn: hack old things new</title>
+<meta name="description" content="A small 3D renderer in Rust that looks like an old console. Fly through eight scenes in your browser.">
+<meta name="theme-color" content="#241a3f">
+<meta property="og:title" content="hotn: hack old things new">
+<meta property="og:description" content="A small 3D renderer in Rust that looks like an old console. Fly through eight scenes in your browser.">
+<meta property="og:image" content="https://jodoktus.github.io/hotn/city.png">
+<meta property="og:url" content="https://jodoktus.github.io/hotn/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath fill='%23241a3f' d='M0 0h9v9H0z'/%3E%3Cpath fill='%23ff7fc4' d='M2 1h1v3h3V1h1v7H6V5H3v3H2z'/%3E%3C/svg%3E">
+<link rel="preload" href="hotn.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face { font-family: hotn; src: url(hotn.woff2) format("woff2"); font-display: swap; }
+  @font-face { font-family: text; src: url(text.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+  :root { --dusk: #241a3f; --deep: #171029; --horizon: #ff7fc4; --window: #ffd980; --glass: #8fdcf0; --words: #efe7fa; --quiet: #b9abd3;
+    --edge: clamp(1.1rem, 5vw, 4.5rem); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--deep); color: var(--words); font: 1.125rem/1.6 text, system-ui, sans-serif; }
+  img { display: block; image-rendering: pixelated; }
+  a { color: var(--glass); text-underline-offset: .2em; }
+  a:hover { color: var(--window); }
+  :focus-visible { outline: 3px solid var(--window); outline-offset: 3px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  .stage { position: relative; height: min(76svh, 56.25vw); min-height: 27rem; overflow: hidden; background: #07080f; }
+  .stage > img, .stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; object-fit: cover; object-position: 50% 30%; }
+  .title { position: absolute; left: var(--edge); right: var(--edge); bottom: clamp(1.3rem, 4vw, 3rem); max-width: 27rem; z-index: 0; }
+  .title::before { content: ""; position: absolute; inset: -6rem -12rem -4rem calc(-1 * var(--edge)); z-index: -1;
+    background: radial-gradient(closest-side, rgb(18 11 34 / .94), rgb(18 11 34 / .84) 50%, transparent); }
+  h1 { margin: 0; font: 400 clamp(5rem, 15vw, 11rem)/.8 hotn, monospace; letter-spacing: -.02em; color: var(--horizon); }
+  .title p { margin: 1.1rem 0 1.4rem; font-size: 1.25rem; line-height: 1.45; text-wrap: pretty; }
+  .go { border: 0; padding: .8em 1.15em .75em; background: var(--window); color: #2b1b04; font-weight: 700; }
+  .go:hover { background: #fff0c4; }
+  .playing .title { display: none; }
+  .bar { display: none; }
+  .playing .bar { display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; align-items: center; justify-content: space-between;
+    padding: .7rem var(--edge); background: var(--dusk); }
+  .bar p { margin: 0; color: var(--quiet); }
+  .bar .touch { display: none; }
+  @media (pointer: coarse) { .bar .keys { display: none; } .bar .touch { display: block; } }
+  .bar button { background: none; border: 2px solid var(--glass); color: var(--glass); padding: .3em .8em; margin-left: .5rem; }
+  .bar button:hover { border-color: var(--window); color: var(--window); }
+
+  /* The floor mirrors the stage, as water does in the renderer. */
+  .floor { position: relative; padding: 2.2rem var(--edge) 4.5rem; isolation: isolate; overflow: hidden; }
+  .floor > img { position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: min(76svh, 56.25vw); min-height: 27rem; object-fit: cover;
+    object-position: 50% 30%; transform: scaleY(-1); filter: url(#ripple) brightness(.5) saturate(1.2);
+    mask-image: linear-gradient(to top, #000 0, rgb(0 0 0 / .55) 45%, transparent 92%); }
+  h2 { margin: 0 0 1.4rem; font: 400 clamp(1.5rem, 3.4vw, 2.3rem)/1.15 hotn, monospace; color: var(--window); }
+  .scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.1rem; margin: 0; padding: 0; list-style: none; }
+  .scenes button { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
+  .scenes img { width: 100%; height: auto; aspect-ratio: 16/9; outline: 3px solid transparent; outline-offset: 0; }
+  .scenes button:hover img { outline-color: var(--glass); }
+  .scenes [aria-pressed=true] img { outline-color: var(--window); }
+  .scenes span { display: block; margin-top: .45rem; line-height: 1.35; }
+
+  main { padding: 0 var(--edge) 5rem; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 4.5rem clamp(2rem, 6vw, 6rem); max-width: 86rem; }
+  dl { margin: 0; }
+  dt { font-weight: 700; color: var(--words); }
+  dd { margin: 0 0 1.1rem; color: var(--quiet); max-width: 34rem; }
+  p { max-width: 36rem; }
+  pre { margin: 0 0 1.2rem; padding: 1.1rem 1.3rem; background: var(--dusk); overflow-x: auto; font: .95rem/1.6 ui-monospace, Consolas, Menlo, monospace; }
+  footer { padding: 1.8rem var(--edge) 2.4rem; background: var(--dusk); display: flex; flex-wrap: wrap; gap: .5rem 2rem; }
+  .hidden { position: absolute; width: 0; height: 0; }
+  @media (max-width: 52rem) {
+    .scenes { grid-template-columns: 1fr 1fr; }
+    main { grid-template-columns: minmax(0, 1fr); gap: 3rem; }
+    .stage { height: 74svh; }
+    .floor > img { height: 74svh; }
+  }
+</style>
+</head>
+<body>
+<svg class="hidden" aria-hidden="true"><filter id="ripple" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".004 .11" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="26" xChannelSelector="R" yChannelSelector="A"/></filter></svg>
+
+<header id="top">
+  <div class="stage" id="stage">
+    <img id="poster" src="scenes/city.png" width="480" height="270" alt="A city at night, with lit towers and neon edges">
+    <div class="title">
+      <h1>hotn</h1>
+      <p>Hack old things new: a small 3D renderer in Rust that looks like an old console, with light that no old console had.</p>
+      <button class="go" id="go">Fly through the city</button>
+    </div>
+  </div>
+  <div class="bar">
+    <p class="keys">Drag to look around, WASD to move, C to hand the camera back in the city</p>
+    <p class="touch">Drag on the left half to move, on the right half to look around</p>
+    <div><button id="full">Full screen</button><button id="stop">Stop</button></div>
+  </div>
+</header>
+
+<section class="floor" aria-labelledby="pick">
+  <img id="mirror" src="scenes/city.png" alt="">
+  <h2 id="pick">Pick a scene</h2>
+  <ul class="scenes" id="scenes">
+    <li><button data-scene="city"><img src="scenes/city.png" width="480" height="270" alt=""><span>City, a minute-long flight</span></button></li>
+    <li><button data-scene="rain"><img src="scenes/rain.png" width="480" height="270" alt=""><span>Rain made of code</span></button></li>
+    <li><button data-scene="street"><img src="scenes/street.png" width="480" height="270" alt=""><span>Wet street</span></button></li>
+    <li><button data-scene="temple"><img src="scenes/temple.png" width="480" height="270" alt=""><span>Temple in low sun</span></button></li>
+    <li><button data-scene="stage"><img src="scenes/stage.png" width="480" height="270" alt=""><span>Stage with spotlights</span></button></li>
+    <li><button data-scene="snow"><img src="scenes/snow.png" width="480" height="270" alt=""><span>Cabin in the snow</span></button></li>
+    <li><button data-scene="neon"><img src="scenes/neon.png" width="480" height="270" alt=""><span>Neon over dark water</span></button></li>
+    <li><button data-scene="infection"><img src="scenes/infection.png" width="480" height="270" alt=""><span>A hall that falls apart</span></button></li>
+  </ul>
+</section>
+
+<main>
+  <section>
+    <h2>What it does</h2>
+    <dl>
+      <dt>Old look</dt><dd>Big square pixels, 15-bit colour with dithering, scanlines and screen damage.</dd>
+      <dt>New light</dt><dd>Point lights, spotlights with visible beams, bloom and sun shadows.</dd>
+      <dt>Reflections</dt><dd>Polished floors, water and puddles.</dd>
+      <dt>Weather and decay</dt><dd>Fog, settled snow, and levels that fall to ruin.</dd>
+      <dt>Desktop and browser</dt><dd>One API for Vulkan on the desktop, and WebGPU or WebGL 2 in browsers.</dd>
+    </dl>
+  </section>
+  <section>
+    <h2>Run it on your computer</h2>
+    <p>You need <a href="https://rustup.rs">Rust</a> and a graphics driver with Vulkan. Cargo builds the rest.</p>
+<pre tabindex="0"><code>git clone https://github.com/Jodoktus/hotn
+cd hotn
+cargo run --release --example fly city</code></pre>
+    <p>To draw your own scenes, start with <a href="https://github.com/Jodoktus/hotn/blob/main/examples/cube.rs">the smallest example</a>, then read <a href="https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md">the guide</a>.</p>
+  </section>
+</main>
+
+<footer>
+  <a href="https://github.com/Jodoktus/hotn">Code on GitHub</a>
+  <a href="https://github.com/Jodoktus/hotn/issues">Report a problem</a>
+  <span>Free to use under the MIT licence</span>
+</footer>
+
+<script>
+const at = id => document.getElementById(id);
+const buttons = [...document.querySelectorAll("[data-scene]")];
+const names = buttons.map(b => b.dataset.scene);
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let frame;
+
+function stop() {
+  frame?.remove();
+  frame = null;
+  document.body.classList.remove("playing");
+  buttons.forEach(b => b.setAttribute("aria-pressed", "false"));
+}
+
+function play(scene) {
+  stop();
+  at("poster").src = at("mirror").src = `scenes/${scene}.png`;
+  frame = document.createElement("iframe");
+  frame.title = "The renderer, running";
+  frame.allow = "fullscreen";
+  // A new address each time, as a new part after # alone would not load the page again.
+  frame.src = `demo.html?${scene}#${scene}`;
+  frame.onload = () => frame?.contentWindow.focus();
+  at("stage").append(frame);
+  document.body.classList.add("playing");
+  buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.scene === scene)));
+  history.replaceState(null, "", "#" + scene);
+  at("top").scrollIntoView({ behavior: calm ? "auto" : "smooth" });
+}
+
+stop();
+at("go").onclick = () => play("city");
+at("stop").onclick = () => { stop(); at("go").focus(); };
+at("full").onclick = () => frame?.requestFullscreen?.().then(() => frame.contentWindow.focus());
+if (!document.fullscreenEnabled) at("full").hidden = true;
+buttons.forEach(b => b.onclick = () => play(b.dataset.scene));
+// A link such as #rain starts that scene.
+if (names.includes(location.hash.slice(1))) play(location.hash.slice(1));
+</script>
+</body>
+</html>

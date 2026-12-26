@@ -1,0 +1,54 @@
+name: Website
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      on: ${{ steps.pages.outputs.on }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-unknown
+      - id: tool
+        run: echo "version=$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-${{ runner.os }}-${{ steps.tool.outputs.version }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --locked --version ${{ steps.tool.outputs.version }}
+      - run: site/build.sh _site
+      - uses: actions/upload-pages-artifact@v3
+      # Until Pages is switched on in the settings, there is nowhere to put the website.
+      - id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" --silent; then
+            echo "on=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Choose GitHub Actions under Settings, Pages, Source, and then run this again."
+          fi
+  deploy:
+    needs: build
+    if: needs.build.outputs.on == 'yes'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

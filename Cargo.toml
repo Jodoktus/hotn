@@ -9,7 +9,7 @@ keywords = ["vulkan", "webgpu", "renderer", "retro", "gamedev"]
 categories = ["graphics", "rendering::engine", "game-development"]
 build = "build.rs"
 # The README shows the pictures from GitHub.
-exclude = ["/.github", "/docs/images"]
+exclude = ["/.github", "/docs/images", "/site"]
 
 [dependencies]
 raw-window-handle = "0.6"
