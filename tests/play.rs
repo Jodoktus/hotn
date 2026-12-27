@@ -3,6 +3,7 @@
 #[path = "../examples/scenes/mod.rs"]
 mod scenes;
 use glam::Vec3;
+use scenes::liquid;
 use scenes::play::Game;
 use scenes::{Shot, SCENES};
 
@@ -60,4 +61,27 @@ fn balls_stay_in_the_yard() {
         low += (game.world.bodies[1].pos.y < 0.5) as u32;
     }
     assert!(low > 300, "the balls get stuck on their way down");
+}
+
+#[test]
+fn thrown_balls_swim_in_the_basins() {
+    let (name, eye, _, scene) = SCENES[11];
+    let mut game = Game::new(name, eye, &scene(&shot(eye, 0.0, false)).level());
+    // Someone stands right behind the lava and drops a ball in.
+    game.enter(Vec3::new(2.2, 2.6, 0.8), true);
+    game.throw(Vec3::new(0.0, -0.4, -1.0).normalize());
+    let ball = game.world.bodies.len() - 1;
+    game.world.bodies[ball].speed *= 0.2;
+    let mut high = 0.0;
+    for i in 0..240 {
+        let time = i as f32 * STEP;
+        liquid::swim(time, &mut game.world.bodies);
+        game.draw(&mut scene(&shot(eye, time, true)));
+        game.step(STEP);
+        if i >= 60 && game.world.bodies[ball].pos.z < 0.0 {
+            high = game.world.bodies[ball].pos.y.max(high);
+        }
+    }
+    // The bottom is at 0.8, and the ball has a radius of 0.2.
+    assert!(high > 1.12, "the ball only gets to {high}");
 }

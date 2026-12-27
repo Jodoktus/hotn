@@ -323,3 +323,27 @@ fn wrong_textures_are_explained() {
     let e = g.load_textures(&[vec![0; 12]]).unwrap_err();
     assert!(e.contains("layer 3") && e.contains("65536"), "{e}");
 }
+
+#[test]
+fn liquids_let_something_through_and_lava_glows() {
+    use hotn::prelude::*;
+    let mut g = gfx();
+    // From above, on a red floor that shines by itself.
+    let mut draw = |liquid: Option<Liquid>| {
+        let mut f = Frame::default();
+        f.look(&Camera::new(Vec3::new(0.0, 4.0, 0.5), Vec3::ZERO), g.small_size());
+        f.shapes(Light::day()).block(Vec3::new(0.0, -0.6, 0.0), Vec3::new(9.0, 0.2, 9.0), WHITE | EMISSIVE, Vec3::new(0.8, 0.0, 0.0));
+        if let Some(mut l) = liquid {
+            l.fill(Vec3::new(-1.0, -0.4, -1.0), Vec3::new(1.0, 0.1, 1.0));
+            l.draw(&mut f, Light { ambient: Vec3::ONE, dir: Vec3::Y, color: Vec3::ZERO });
+        }
+        at(&g.draw(&mut f, true).unwrap().unwrap(), 480, 270)
+    };
+    let (world, a, b) = (World::default(), Vec3::splat(-3.0), Vec3::splat(3.0));
+    let floor = draw(None);
+    let water = draw(Some(Liquid::water(&world, a, b, 0.1)));
+    let lava = draw(Some(Liquid::lava(&world, a, b, 0.1)));
+    assert!(floor[0] > 150 && floor[2] < 20, "{floor:?}");
+    assert!(water[2] > 60 && water[0] > 30 && water[0] < floor[0] - 40, "{water:?} on {floor:?}");
+    assert!(lava[0] > 200 && lava[1] > 60 && lava[2] < 120, "{lava:?}");
+}

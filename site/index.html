@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hotn: hack old things new</title>
-<meta name="description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through eleven scenes in your browser.">
+<meta name="description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through twelve scenes in your browser.">
 <meta name="theme-color" content="#241a3f">
 <meta property="og:title" content="hotn: hack old things new">
-<meta property="og:description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through eleven scenes in your browser.">
+<meta property="og:description" content="A small 3D renderer in Rust that looks like an old console. Walk and fly through twelve scenes in your browser.">
 <meta property="og:image" content="https://jodoktus.github.io/hotn/city.png">
 <meta property="og:url" content="https://jodoktus.github.io/hotn/">
 <meta property="og:type" content="website">
@@ -55,9 +55,6 @@
   .scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.1rem; margin: 0; padding: 0; list-style: none; }
   .scenes button { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
   .scenes img { width: 100%; height: auto; aspect-ratio: 16/9; outline: 3px solid transparent; outline-offset: 0; }
-  /* Eleven scenes fill the rows when the first is as wide as two. */
-  .scenes li:first-child { grid-column: span 2; }
-  .scenes li:first-child img { aspect-ratio: 32.8 / 9; object-fit: cover; object-position: 50% 40%; }
   .scenes button:hover img { outline-color: var(--glass); }
   .scenes [aria-pressed=true] img { outline-color: var(--window); }
   .scenes span { display: block; margin-top: .45rem; line-height: 1.35; }
@@ -102,6 +99,7 @@
   <h2 id="pick">Pick a scene</h2>
   <ul class="scenes" id="scenes">
     <li><button data-scene="city"><img src="scenes/city.png" width="480" height="270" alt=""><span>City, a minute-long flight</span></button></li>
+    <li><button data-scene="liquid"><img src="scenes/liquid.png" width="480" height="270" alt=""><span>Water, slime and lava</span></button></li>
     <li><button data-scene="fight"><img src="scenes/fight.png" width="480" height="270" alt=""><span>Duel at sunset</span></button></li>
     <li><button data-scene="walk"><img src="scenes/walk.png" width="480" height="270" alt=""><span>A walk in the rain</span></button></li>
     <li><button data-scene="play"><img src="scenes/play.png" width="480" height="270" alt=""><span>Yard full of balls</span></button></li>
@@ -123,6 +121,7 @@
       <dt>New light</dt><dd>Point lights, spotlights with visible beams, bloom and sun shadows.</dd>
       <dt>Reflections</dt><dd>Polished floors, water and puddles.</dd>
       <dt>Collision</dt><dd>Players and balls do not pass through walls, moving things or each other.</dd>
+      <dt>Liquids</dt><dd>Water, slime and lava that pour, splash, and carry what is light enough.</dd>
       <dt>Weather and decay</dt><dd>Fog, settled snow, and levels that fall to ruin.</dd>
       <dt>Desktop and browser</dt><dd>One API for Vulkan on the desktop, and WebGPU or WebGL 2 in browsers.</dd>
     </dl>

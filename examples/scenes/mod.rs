@@ -1,9 +1,11 @@
-//! Ten small scenes and a city, for the examples `gallery` and `fly`. They move with the time.
+//! Eleven small scenes and a city, for the examples `gallery` and `fly`. They move with the time.
 #[allow(dead_code)]
 pub mod city;
 mod rain;
 #[allow(dead_code)]
 pub mod fight;
+#[allow(dead_code)]
+pub mod liquid;
 #[allow(dead_code)]
 pub mod play;
 #[allow(dead_code)]
@@ -72,6 +74,7 @@ pub fn textures() -> Vec<Vec<u8>> {
     all.extend(walk::textures());
     all.extend(play::textures());
     all.extend(fight::textures());
+    all.extend(liquid::textures());
     all
 }
 
@@ -90,7 +93,7 @@ pub struct Shot {
 }
 
 /// Name, where the camera starts, what it looks at.
-pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 11] = [
+pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 12] = [
     ("street", v(0.6, 1.7, 9.0), v(-0.3, 2.1, -6.0), street),
     ("temple", v(5.2, 2.0, 9.5), v(-1.4, 2.4, -3.0), temple),
     ("stage", v(0.0, 2.2, 9.5), v(0.0, 2.3, 0.0), stage),
@@ -102,6 +105,7 @@ pub const SCENES: [(&str, Vec3, Vec3, fn(&Shot) -> Scene); 11] = [
     ("walk", v(3.9, 1.4, 1.9), v(6.0, 1.05, 4.95), walk::draw),
     ("play", v(2.5, 2.6, 8.2), v(-0.6, 1.6, -4.0), play::draw),
     ("fight", v(1.6, 1.3, 4.6), v(0.0, 1.0, 0.0), fight::draw),
+    ("liquid", v(0.9, 1.95, 4.1), v(0.0, 1.2, -0.6), liquid::draw),
 ];
 
 pub struct Scene {

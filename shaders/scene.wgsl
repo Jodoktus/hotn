@@ -39,6 +39,7 @@ const WORLD: u32 = 16384u;   // the virus can overwrite it
 const SOFT: u32 = 32768u;    // alpha is blended
 const SKY: u32 = 65536u;     // no fog
 const MIRROR: u32 = 131072u; // reflects where it lies on the mirror plane
+const LIQUID: u32 = 262144u; // the skin of a liquid, with its normal in uv
 
 struct In {
     @location(0) pos: vec3<f32>,
@@ -55,6 +56,7 @@ struct Out {
     @location(3) world: vec3<f32>,
     @location(4) @interpolate(flat) tex: u32,
     @location(5) snow: f32,
+    @location(6) normal: vec3<f32>,
 }
 
 // The level mesh holds the clean and the ruined city at once.
@@ -139,6 +141,12 @@ fn place(v: In, level: bool, proj: mat4x4<f32>) -> Out {
     o.tex = v.tex;
     o.world = v.pos;
     o.snow = 0.0;
+    o.normal = vec3<f32>(0.0);
+    if (v.tex & LIQUID) != 0u {
+        o.normal = unpack(v.uv);
+        o.uv = vec2<f32>(0.5);
+        o.uv_affine = o.uv;
+    }
     let res = g.params.zw;
     if (v.tex & UI) != 0u {
         o.clip = vec4<f32>(v.pos.xy / res * 2.0 - 1.0, 0.0, 1.0);
@@ -168,6 +176,65 @@ fn place(v: In, level: bool, proj: mat4x4<f32>) -> Out {
         o.clip = vec4<f32>(snapped * o.clip.w, o.clip.zw);
     }
     return o;
+}
+
+/// Undoes `pack` in liquid.rs.
+fn unpack(uv: vec2<f32>) -> vec3<f32> {
+    let y = 1.0 - abs(uv.x) - abs(uv.y);
+    let turn = max(-y, 0.0);
+    return normalize(vec3<f32>(uv.x - select(-turn, turn, uv.x >= 0.0), y, uv.y - select(-turn, turn, uv.y >= 0.0)));
+}
+
+/// Water, slime and lava. Dark and clear from above, and bright where it is seen from the side.
+fn liquid(i: Out, eye: vec3<f32>) -> vec4<f32> {
+    let view = normalize(eye - i.world);
+    let normal = normalize(i.normal + vec3<f32>(0.0, 1e-6, 0.0));
+    let facing = dot(normal, view);
+    // The far side of a splash would show through the near one.
+    if facing < -0.15 { discard; }
+    let rim = pow(1.0 - clamp(facing, 0.0, 1.0), 3.0);
+    var col = i.color.rgb;
+    var alpha = i.color.a;
+    if (i.tex & EMISSIVE) != 0u {
+        // Lava is hottest where it is deep, and gets a dark crust that drifts along.
+        let p = i.world * 5.0;
+        let t = g.cam.w * 0.5;
+        let crust = sin(p.x + sin(p.z * 1.3 + t) * 1.5) + sin(p.z * 1.1 + sin(p.x * 0.9 - t) * 1.7) + sin(p.y * 1.5 + t);
+        col *= mix(1.15, 0.30, smoothstep(0.3, 1.7, crust) * 0.85) * (1.0 - 0.35 * rim);
+        alpha = max(alpha, rim);
+    } else {
+        var glint = vec3<f32>(0.0);
+        var add = vec3<f32>(0.0);
+        if g.sun.w > 0.0 {
+            let lit = 1.0 - shadow(i.world, normal);
+            col *= mix(1.0 - g.sun.w, 1.0, lit);
+            glint += vec3<f32>(1.0, 0.95, 0.85) * lit * pow(max(dot(normal, normalize(g.sun.xyz + view)), 0.0), 90.0) * 1.6;
+        }
+        for (var k = 0; k < i32(g.virus.w); k++) {
+            let l = g.light_pos[k];
+            let d = distance(l.xyz, i.world);
+            let f = clamp(1.0 - d / l.w, 0.0, 1.0);
+            if f <= 0.0 { continue; }
+            var light = g.light_col[k].rgb * f * f;
+            let to_light = (l.xyz - i.world) / max(d, 1e-4);
+            let spot = g.light_dir[k];
+            if any(spot.xyz != vec3<f32>(0.0)) {
+                light *= smoothstep(spot.w, mix(spot.w, 1.0, 0.35), -dot(to_light, spot.xyz));
+            }
+            // Light also comes through from behind.
+            add += light * (0.35 + 0.65 * max(dot(normal, to_light), 0.0));
+            glint += light * pow(max(dot(normal, normalize(to_light + view)), 0.0), 60.0);
+        }
+        col += i.color.rgb * add;
+        // The sky, or whatever is far away, shows at the rims.
+        let sky = g.fog.rgb * 1.3 + col * 0.8 + 0.04;
+        col = mix(col, sky, rim * 0.75) + glint;
+        alpha = clamp(alpha + (1.0 - alpha) * rim * 0.8 + max(glint.r, max(glint.g, glint.b)), 0.0, 1.0);
+    }
+    let far = distance(i.world, eye);
+    var fog = clamp((far - g.params.x) / max(g.params.y - g.params.x, 0.01), 0.0, 1.0);
+    if (i.tex & EMISSIVE) != 0u { fog *= 0.55; }
+    return vec4<f32>(min(mix(col, g.fog.rgb, fog), vec3<f32>(4.0)), alpha);
 }
 
 fn hash3(p: vec3<f32>) -> f32 {
@@ -283,6 +350,8 @@ fn shade(i: Out, eye: vec3<f32>, side: f32) -> vec4<f32> {
     var texel = textureSample(atlas, samp, uv, i32(i.tex & LAYER_MASK));
     let dx = dpdx(i.world) * side;
     let dy = dpdy(i.world);
+
+    if (i.tex & LIQUID) != 0u { return liquid(i, eye); }
 
     if (i.tex & UI) != 0u {
         let a = texel.a * i.color.a;

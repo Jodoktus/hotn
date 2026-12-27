@@ -309,6 +309,36 @@ fn every_frame(world: &mut World, frame: &mut Frame, walk: Vec3, jump: bool, sec
 - `is_free` tells whether there is room for a body, for one before you put something new there.
 - Boxes do not tumble. Everything that moves freely is round.
 
+## Liquids
+
+`hotn::liquid` pours water, slime and lava. They run over the triangles of a `World`, so set up the collision first:
+
+```rust
+use hotn::prelude::*;
+
+fn start(world: &World) -> Liquid {
+    // The corners of the place it stays in, and the size of a drop. What leaves the place is gone.
+    let mut water = Liquid::water(world, vec3(-3.0, 0.0, -3.0), vec3(3.0, 4.0, 3.0), 0.1);
+    water.fill(vec3(-1.0, 0.0, -1.0), vec3(1.0, 0.5, 1.0)); // a pool to begin with
+    water
+}
+
+fn every_frame(water: &mut Liquid, world: &mut World, frame: &mut Frame, seconds: f32) {
+    water.pour(vec3(0.0, 3.0, 0.0), 0.15, vec3(0.0, -2.0, 0.0), seconds); // from where, how wide, how fast
+    world.step(seconds);
+    water.step(seconds, &mut world.bodies); // light bodies swim, heavy ones sink
+    water.draw(frame, Light::day()); // after `frame.look`, because it sorts by distance
+}
+```
+
+- `Liquid::slime` and `Liquid::lava` make the other two. Change `color`, `cloudy`, `thick`, `foam`, `glows` and `weight`
+  for your own: honey is orange, thick and does not foam.
+- Lava glows, but it does not light up what is around it. Put a lamp above it.
+- Time grows with the number of drops: about 2 ms for 2000 of them, and 1 ms more for the skin. Drops twice as large
+  need eight times fewer. `limit` lets the oldest go when there are too many.
+- It knows the level, not what moves. Lifts and doors go through it, bodies push it aside.
+- `height` tells how high it stands somewhere, and `splash` pushes it away from a point.
+
 ## In a browser
 
 Programs that use `hotn::app` need no changes. This turns an example into one page that needs no server or other files, with
@@ -344,6 +374,7 @@ Without the app, `Gfx::for_canvas(canvas, (width, height)).await` takes the plac
 | `src/cull.rs` | Finds the parts of the level that a picture can show |
 | `src/mesh.rs` | `Level`, `Light`, and what builds triangles: `Builder` (boxes, balls, turned shapes), `sprite`, `beam`, `cone`, and `Ui` (rectangles, text) |
 | `src/collide.rs` | Keeps players and balls from passing through things |
+| `src/liquid.rs` | Water, slime and lava |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
 | `shaders/scene.wgsl` | Everything in the scene and the interface |
 | `shaders/post.wgsl` | Scaling, dithering and screen effects |

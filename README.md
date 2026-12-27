@@ -20,6 +20,8 @@
 
 ![Two fighters on a wooden stage at sunset, one kicking the other](docs/images/fight.png)
 
+![Slime, water and lava pour out of three pipes into stone basins and run over](docs/images/liquid.png)
+
 ## What it does
 
 - **Old look:** big square pixels, 15-bit colour with dithering, scanlines, tearing and other screen damage
@@ -27,6 +29,7 @@
 - **Reflections:** a mirror plane for polished floors, water and puddles
 - **Weather and decay:** fog, settled snow, and levels that fall to ruin
 - **Collision:** players and balls that do not pass through the level, moving things or each other
+- **Liquids:** water, slime and lava that pour, splash, fill what they run into and carry what is light enough
 - **Two backends, one API:** Vulkan 1.0 on the desktop, WebGPU or WebGL 2 in browsers
 - **Easy to build:** no Vulkan SDK needed, cargo compiles the shaders
 
@@ -47,10 +50,11 @@ For the big one, start with `cargo run --release --example fly city`: a minute-l
 traffic, trains and an airship. Take over whenever you like, and press C to hand the camera back.
 For falling code that spells words, use `fly rain` instead, and `fly walk` for a walk in the rain.
 `fly play` is a yard full of balls, stairs and slopes to try the collision, and `fly fight` is a duel at sunset.
+`fly liquid` has three basins that run over. Throw balls into them.
 
 | Example | What it does |
 |---|---|
-| `fly` | Walk or fly through ten scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
+| `fly` | Walk or fly through eleven scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
 | `hello` | The smallest program, a good place to start reading |
 | `game` | A small game to build on: walk, jump and throw balls |
 | `cube` | Lights, a mirror and a shadow, in a window of its own instead of `hotn::app` |

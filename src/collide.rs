@@ -122,10 +122,10 @@ struct Touch {
 }
 
 #[derive(Clone, Copy)]
-struct Triangle([Vec3; 3]);
+pub(crate) struct Triangle(pub(crate) [Vec3; 3]);
 
 impl Triangle {
-    fn bounds(&self) -> (Vec3, Vec3) {
+    pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
         let [a, b, c] = self.0;
         (a.min(b).min(c), a.max(b).max(c))
     }
@@ -136,7 +136,7 @@ impl Triangle {
     }
 
     /// The point on it that is closest to `p`.
-    fn closest(&self, p: Vec3) -> Vec3 {
+    pub(crate) fn closest(&self, p: Vec3) -> Vec3 {
         let [a, b, c] = self.0;
         let (ab, ac, ap) = (b - a, c - a, p - a);
         let (d1, d2) = (ab.dot(ap), ac.dot(ap));
@@ -230,7 +230,7 @@ pub struct World {
     pub bodies: Vec<Body>,
     /// Metres per second, every second.
     pub gravity: f32,
-    level: Vec<Triangle>,
+    pub(crate) level: Vec<Triangle>,
     cells: HashMap<IVec3, Vec<u32>>,
     /// Triangles that are too large for the grid, such as the ground.
     large: Vec<u32>,

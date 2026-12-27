@@ -12,7 +12,7 @@ use glam::{Vec2, Vec3};
 use hotn::gfx::{Frame, Gfx};
 use hotn::mesh::Ui;
 use scenes::play::Game;
-use scenes::{city, fight, walk, Shot, SCENES};
+use scenes::{city, fight, liquid, walk, Shot, SCENES};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use web_time::Instant;
@@ -257,6 +257,9 @@ impl Fly {
             return gfx.draw(&mut Frame::default(), false).map(|_| ());
         }
         let (name, start, _, scene) = SCENES[self.scene];
+        if let ("liquid", Some(game)) = (name, &mut self.game) {
+            liquid::swim(time, &mut game.world.bodies);
+        }
         let mut s = scene(&Shot { size: (w, h), time, eye: self.eye, ahead, roll: self.roll, moving_only: self.loaded });
         if !self.loaded {
             let level = s.level();

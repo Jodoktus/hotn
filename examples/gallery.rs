@@ -1,11 +1,11 @@
-//! Ten small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
+//! Eleven small scenes and a city that show what the renderer can do, saved as pictures. Needs no window.
 //!
 //!     cargo run --release --example gallery -- pictures  # the folder to save them in
 mod scenes;
 use hotn::gfx::Gfx;
 use hotn::mesh::Ui;
 use scenes::play::Game;
-use scenes::{fight, Shot, SCENES};
+use scenes::{fight, liquid, Shot, SCENES};
 
 const SIZE: (u32, u32) = (1920, 1080);
 
@@ -22,6 +22,13 @@ fn main() -> Result<(), String> {
             // In the middle of a kick.
             shot.time = 37.05 * fight::BEAT;
             (shot.eye, shot.ahead, shot.roll) = fight::watch(shot.time);
+        }
+        if name == "liquid" {
+            // When all of it runs over.
+            for i in 0..240 {
+                shot.time = 3.0 + i as f32 / 60.0;
+                liquid::swim(shot.time, &mut []);
+            }
         }
         let mut s = scene(&shot);
         let level = s.level();

@@ -19,6 +19,7 @@
 //! | Write text | [`Frame::overlay`](gfx::Frame::overlay), [`Ui`](mesh::Ui) |
 //! | Use your own pictures as textures | [`texture`], [`Gfx::load_textures`](gfx::Gfx::load_textures) |
 //! | Keep things from passing through each other | [`collide`] |
+//! | Pour water, slime and lava | [`liquid`] |
 //! | Draw into a file, without a window | [`Gfx::offscreen`](gfx::Gfx) |
 //!
 //! `use hotn::prelude::*;` brings all of it in at once. The
@@ -37,6 +38,7 @@ pub mod collide;
 mod cull;
 pub mod font;
 pub mod gfx;
+pub mod liquid;
 pub mod mesh;
 pub mod texture;
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,6 +57,7 @@ pub mod prelude {
     pub use crate::collide::{Body, World};
     pub use crate::font::{HALO, WHITE};
     pub use crate::gfx::{Frame, Gfx, EMISSIVE, MIRROR, SKY, SOFT};
+    pub use crate::liquid::Liquid;
     pub use crate::mesh::{Builder, Level, Light, Ui};
     pub use crate::texture;
     pub use glam::{vec2, vec3, vec4, Mat4, Quat, Vec2, Vec3, Vec4};

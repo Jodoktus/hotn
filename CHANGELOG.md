@@ -11,6 +11,7 @@
 - `hotn::texture` and `Gfx::load_textures`. Text now works without loading any textures.
 - `Gfx::for_window`, `Gfx::offscreen` and `Gfx::picture`.
 - `hotn::collide` keeps players and balls from passing through things.
+- `hotn::liquid` pours water, slime and lava, which flow around the level and carry what is light enough.
 - Everything is documented, and the tests compile the code in the README and the guide.
 
 To update: there is one more texture layer before yours, `font::HALO`. If you count from `font::COUNT`, nothing changes.

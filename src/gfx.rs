@@ -51,6 +51,8 @@ pub const SOFT: u32 = 32768;
 pub const SKY: u32 = 65536;
 /// Reflects where it lies on the plane given to [`Globals::set_mirror`].
 pub const MIRROR: u32 = 131072;
+/// The skin of a [`Liquid`](crate::liquid::Liquid), which has its own shine. `uv` says which way it faces.
+pub const LIQUID: u32 = 262144;
 
 /// A corner of a triangle. Three in a row make one, counter-clockwise as seen from its front.
 #[repr(C)]
