@@ -594,7 +594,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "hotn"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ash",
  "ash-window",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "hotn-js"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hotn",
  "js-sys",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "hotn-python"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hotn",
  "png",

@@ -3,7 +3,7 @@ members = ["python", "js"]
 
 # One version for the engine and both packages.
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 
 [package]
 name = "hotn"

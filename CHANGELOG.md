@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.1
+
+- The JavaScript package is on npm as `@jodoktus/hotn`. Nothing else changed.
+
 ## 0.3.0
 
 - hotn for Python, in `python`, and for JavaScript in browsers, in `js`. Both are written in Rust on top of this crate.
