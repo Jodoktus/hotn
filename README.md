@@ -103,11 +103,10 @@ in a window and in a browser.
 
 Both have everything above: shapes, lights, text, keys and mouse, collision and liquids. The names are the same.
 
-**[Python](python/README.md)** opens a window with Vulkan, or saves pictures without one. This needs Rust, too, and builds for
-a minute or two:
+**[Python](python/README.md)** opens a window with Vulkan, or saves pictures without one:
 
 ```sh
-pip install "git+https://github.com/Jodoktus/hotn#subdirectory=python"
+pip install hotn
 ```
 
 ```python
