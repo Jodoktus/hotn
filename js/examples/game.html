@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A small game in JavaScript, with hotn</title>
+<style>
+  body { margin: 0; background: #6ba8e6; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; outline: none; touch-action: none; image-rendering: pixelated; }
+  #message { position: fixed; inset: 0; display: grid; place-items: center; padding: 2em; text-align: center; font: 18px/1.5 system-ui, sans-serif;
+    pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="message" role="status">Loading</div>
+<script type="module">
+// A small game to start from: walk, jump, throw balls, and fill a basin with water.
+import init, { run, Body, Camera, Level, Light, Liquid, Mat4, Shapes, Texture, World } from "./hotn.js";
+
+const message = document.getElementById("message");
+let light;
+
+// What it returns is everything the game remembers from one frame to the next.
+function start(gfx) {
+  message.textContent = "";
+  const tiles = gfx.loadTextures([Texture.checker([225, 220, 205], [120, 130, 150], 8)]);
+  // What stands still is drawn from here, and is solid, too.
+  const b = new Shapes(light);
+  b.block([0, -0.5, 0], [24, 1, 24], tiles);
+  for (const [x, z, wide, deep] of [[0, -12, 24, 0.4], [0, 12, 24, 0.4], [-12, 0, 0.4, 24], [12, 0, 0.4, 24]]) {
+    b.block([x, 1, z], [wide, 2, deep], undefined, [0.75, 0.35, 0.28]);
+  }
+  for (let step = 0; step < 6; step++) {
+    const high = 0.3 * (step + 1);
+    b.block([-4 + step * 0.8, high / 2, -6], [0.8, high, 3], undefined, [0.3, 0.55, 0.9]);
+  }
+  // A basin.
+  for (const [x, z, wide, deep] of [[5, -7, 4.4, 0.2], [5, -3, 4.4, 0.2], [3, -5, 0.2, 3.8], [7, -5, 0.2, 3.8]]) {
+    b.block([x, 0.4, z], [wide, 0.8, deep], undefined, [0.8, 0.8, 0.75]);
+  }
+  const level = new Level(b);
+  gfx.setLevel(level);
+
+  const world = new World(level);
+  const me = world.add(Body.player([0, 0.1, 8]));
+  const water = Liquid.water(world, [0, 0, -10], [10, 4, 0], 0.22);
+  return { tiles, world, me, water, balls: [], yaw: 0, pitch: 0 };
+}
+
+function draw(game, cx) {
+  const { input, frame } = cx, { world, me, water, balls } = game;
+  if (input.mouseDown) {
+    const [x, y] = input.mouseMoved;
+    game.yaw -= x * 0.008;
+    game.pitch = Math.min(Math.max(game.pitch + y * 0.008, -1.5), 1.5);
+  }
+
+  // Walk and jump.
+  const [side, ahead] = input.wasd, s = Math.sin(game.yaw), c = Math.cos(game.yaw);
+  me.walk([(c * side + s * ahead) * 4, 0, (s * side - c * ahead) * 4]);
+  if (input.pressed("space")) me.jump(1.1);
+
+  // Throw.
+  const camera = Camera.turned(me.eye, game.yaw, game.pitch);
+  if (input.rightClicked || input.pressed("f")) {
+    const { eye, ahead } = camera;
+    const ball = Body.ball(eye.map((e, i) => e + ahead[i] * 0.7), 0.25);
+    ball.speed = ahead.map(a => a * 12);
+    if (world.isFree(ball)) balls.push(world.add(ball));
+  }
+
+  cx.look(camera);
+  frame.setFog([0.42, 0.66, 0.90], 30, 120);
+  frame.setSun(light.dir, [0, 0, 0], 18, 0.55);
+  frame.drawLevel();
+
+  // An arm that turns. Whatever is in the frame now pushes bodies out of its way.
+  const shapes = frame.shapes(light);
+  shapes.cube(Mat4.rotationY(cx.time), [0, 0.4, 0], [6, 0.3, 0.3], undefined, [0.9, 0.2, 0.2]);
+  world.setMoving(frame);
+  world.step(cx.seconds);
+
+  if (water.count < 900) water.pour([5, 2.5, -5], 0.3, [0, -2, 0], cx.seconds);
+  water.step(cx.seconds, world);
+  water.draw(frame, light);
+
+  for (const ball of balls) shapes.ball(ball, game.tiles, [1.0, 0.7, 0.2]);
+  cx.ui().center(cx.size[1] - 20, 1, [1, 1, 1], "wasd to walk, space to jump, drag to look, f to throw");
+}
+
+try {
+  await init();
+  light = Light.day();
+  await run(start, draw, { canvas: document.querySelector("canvas") });
+} catch (e) {
+  console.error(e);
+  message.textContent = `This page could not start: ${e.message ?? e}`;
+}
+</script>
+</body>
+</html>

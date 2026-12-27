@@ -1,0 +1,29 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "hotn"
+description = "Hack old things new: a small 3D renderer that looks like an old console, with light that no old console had"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+keywords = ["vulkan", "renderer", "retro", "gamedev", "3d"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Games/Entertainment",
+    "Topic :: Multimedia :: Graphics :: 3D Rendering",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://jodoktus.github.io/hotn/"
+Repository = "https://github.com/Jodoktus/hotn"
+Changelog = "https://github.com/Jodoktus/hotn/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+features = ["pyo3/abi3-py39"]

@@ -1,0 +1,18 @@
+{
+  "name": "hotn",
+  "version": "0.0.0",
+  "description": "Hack old things new: a small 3D renderer that looks like an old console, with light that no old console had",
+  "license": "MIT",
+  "type": "module",
+  "main": "hotn.js",
+  "types": "hotn.d.ts",
+  "exports": {
+    ".": { "types": "./hotn.d.ts", "default": "./hotn.js" },
+    "./hotn_bg.wasm": "./hotn_bg.wasm"
+  },
+  "files": ["hotn.js", "hotn.d.ts", "hotn_bg.wasm", "hotn_bg.wasm.d.ts"],
+  "sideEffects": false,
+  "homepage": "https://jodoktus.github.io/hotn/",
+  "repository": { "type": "git", "url": "git+https://github.com/Jodoktus/hotn.git", "directory": "js" },
+  "keywords": ["webgpu", "webgl", "renderer", "retro", "gamedev", "3d", "wasm"]
+}

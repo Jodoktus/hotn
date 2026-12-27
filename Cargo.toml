@@ -1,6 +1,13 @@
+[workspace]
+members = ["python", "js"]
+
+# One version for the engine and both packages.
+[workspace.package]
+version = "0.3.0"
+
 [package]
 name = "hotn"
-version = "0.2.0"
+version.workspace = true
 edition = "2021"
 description = "Hack old things new: a small 3D renderer with the look of old consoles, for Vulkan and browsers"
 license = "MIT"
@@ -9,7 +16,7 @@ keywords = ["vulkan", "webgpu", "renderer", "retro", "gamedev"]
 categories = ["graphics", "rendering::engine", "game-development"]
 build = "build.rs"
 # The README shows the pictures from GitHub.
-exclude = ["/.github", "/docs/images", "/site"]
+exclude = ["/.github", "/docs/images", "/site", "/python", "/js"]
 
 [dependencies]
 raw-window-handle = "0.6"

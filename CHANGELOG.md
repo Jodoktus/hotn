@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.0
+
+- hotn for Python, in `python`, and for JavaScript in browsers, in `js`. Both are written in Rust on top of this crate.
+- `hotn::liquid` pours water, slime and lava, which flow around the level and carry what is light enough.
+- `Frame::sprite` and `Frame::beam` draw smoke and glowing lines without asking for the camera again.
+- `hotn::app::key_named` finds a key by its name.
+- In browsers, `App::canvas` draws on a canvas of your own, where `Context::quit` works, too. `App::ended` tells you when
+  it stops, and why.
+
 ## 0.2.0
 
 - `hotn::app` opens a window, or a canvas in browsers, reads keys and mouse, and calls you for every frame. It is behind
@@ -11,7 +20,6 @@
 - `hotn::texture` and `Gfx::load_textures`. Text now works without loading any textures.
 - `Gfx::for_window`, `Gfx::offscreen` and `Gfx::picture`.
 - `hotn::collide` keeps players and balls from passing through things.
-- `hotn::liquid` pours water, slime and lava, which flow around the level and carry what is light enough.
 - Everything is documented, and the tests compile the code in the README and the guide.
 
 To update: there is one more texture layer before yours, `font::HALO`. If you count from `font::COUNT`, nothing changes.

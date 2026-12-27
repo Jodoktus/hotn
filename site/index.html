@@ -73,6 +73,7 @@
     .stage { height: 74svh; }
     .floor > img { height: 74svh; }
   }
+  .wide { grid-column: 1 / -1; }
 </style>
 </head>
 <body>
@@ -83,7 +84,7 @@
     <img id="poster" src="scenes/city.png" width="480" height="270" alt="A city at night, with lit towers and neon edges">
     <div class="title">
       <h1>hotn</h1>
-      <p>Hack old things new: a small 3D renderer in Rust that looks like an old console, with light that no old console had.</p>
+      <p>Hack old things new: a small 3D renderer that looks like an old console, with light that no old console had.</p>
       <button class="go" id="go">Fly through the city</button>
     </div>
   </div>
@@ -133,6 +134,22 @@
 cd hotn
 cargo run --release --example fly city</code></pre>
     <p>To draw your own scenes, start with <a href="https://github.com/Jodoktus/hotn/blob/main/examples/cube.rs">the smallest example</a>, then read <a href="https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md">the guide</a>.</p>
+  </section>
+  <section class="wide">
+    <h2>Use it from Rust, Python or JavaScript</h2>
+    <p>On a web page there is nothing to install:</p>
+<pre tabindex="0"><code>&lt;!DOCTYPE html&gt;
+&lt;body&gt;
+&lt;script type="module"&gt;
+import init, { run, Camera, Light, Mat4 } from "https://jodoktus.github.io/hotn/js/hotn.js";
+
+await init();
+await run(null, (state, cx) =&gt; {
+  cx.look(new Camera([0, 2, 5], [0, 0, 0]));
+  cx.frame.shapes(Light.day()).cube(Mat4.rotationY(cx.time), [0, 0, 0], [1, 1, 1]);
+});
+&lt;/script&gt;</code></pre>
+    <p><a href="js/game.html">Play a small game in JavaScript</a>, or read more about <a href="https://github.com/Jodoktus/hotn/blob/main/js/README.md">JavaScript</a>, <a href="https://github.com/Jodoktus/hotn/blob/main/python/README.md">Python</a> and <a href="https://github.com/Jodoktus/hotn#use-it">Rust</a>.</p>
   </section>
 </main>
 

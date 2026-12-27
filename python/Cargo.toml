@@ -1,0 +1,20 @@
+[package]
+name = "hotn-python"
+version.workspace = true
+edition = "2021"
+description = "hotn for Python"
+license = "MIT"
+publish = false
+
+[lib]
+name = "hotn"
+crate-type = ["cdylib"]
+# The name is the same as that of the engine.
+doc = false
+test = false
+doctest = false
+
+[dependencies]
+engine = { package = "hotn", path = ".." }
+png = "0.18"
+pyo3 = { version = "0.30", features = ["abi3-py39"] }

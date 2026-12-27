@@ -1,7 +1,8 @@
 # Guide
 
 How to feed hotn, in detail. For a first look, see the [README](../README.md); for a complete program,
-[`examples/cube.rs`](../examples/cube.rs).
+[`examples/cube.rs`](../examples/cube.rs). The code here is Rust. [Python](../python/README.md#coming-from-the-guide) and
+[JavaScript](../js/README.md#coming-from-the-guide) use the same names, and their pages list what differs.
 
 - [Your first program](#your-first-program)
 - [Drawing](#drawing)
@@ -14,6 +15,7 @@ How to feed hotn, in detail. For a first look, see the [README](../README.md); f
 - [`Globals`](#globals)
 - [Infection and ruin](#infection-and-ruin)
 - [Collision](#collision)
+- [Liquids](#liquids)
 - [In a browser](#in-a-browser)
 - [Source files](#source-files)
 
@@ -352,6 +354,8 @@ It asks for `wasm-bindgen-cli` if that is missing. For your own program, build f
 `wasm-bindgen` on the result, and load it from a page. The canvas goes at the end of the page, so give it a size in CSS.
 Errors appear in the browser's console, and in the element with the id `message` if there is one.
 
+`App::canvas` draws on a canvas that is on the page already, and `App::ended` tells you when it stops, and why.
+
 Without the app, `Gfx::for_canvas(canvas, (width, height)).await` takes the place of `Gfx::for_window`.
 
 - `draw` cannot return the picture, and `set_vsync` changes nothing.
@@ -376,5 +380,7 @@ Without the app, `Gfx::for_canvas(canvas, (width, height)).await` takes the plac
 | `src/collide.rs` | Keeps players and balls from passing through things |
 | `src/liquid.rs` | Water, slime and lava |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
+| `python` | The package for Python, made with pyo3 and maturin |
+| `js` | The package for JavaScript, made with wasm-bindgen |
 | `shaders/scene.wgsl` | Everything in the scene and the interface |
 | `shaders/post.wgsl` | Scaling, dithering and screen effects |

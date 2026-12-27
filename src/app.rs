@@ -35,6 +35,44 @@ use winit::window::{Window, WindowId};
 /// A key, by its place on an American keyboard: `Key::KeyW`, `Key::Space`, `Key::Escape`.
 pub use winit::keyboard::KeyCode as Key;
 
+/// Finds a key by its name, for settings files and other languages. Knows the names of [`Key`], such as `KeyW` and
+/// `ArrowUp`, and short ones: `w`, `7`, `up`, `shift`, `ctrl`, `alt`. Upper and lower case are the same.
+///
+/// ```
+/// use hotn::app::{key_named, Key};
+/// assert_eq!(key_named("w"), Some(Key::KeyW));
+/// assert_eq!(key_named("Space"), Some(Key::Space));
+/// assert_eq!(key_named("nonsense"), None);
+/// ```
+pub fn key_named(name: &str) -> Option<Key> {
+    let name = name.to_ascii_lowercase();
+    let full = match name.as_str() {
+        "up" | "down" | "left" | "right" => format!("arrow{name}"),
+        "shift" | "alt" => format!("{name}left"),
+        "ctrl" | "control" => "controlleft".into(),
+        "esc" => "escape".into(),
+        "return" => "enter".into(),
+        n if n.len() == 1 && n.as_bytes()[0].is_ascii_lowercase() => format!("key{n}"),
+        n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => format!("digit{n}"),
+        _ => name,
+    };
+    KEYS.iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(&full)).copied()
+}
+
+/// What [`key_named`] knows.
+#[rustfmt::skip]
+const KEYS: &[Key] = {
+    use Key::*;
+    &[
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX,
+        KeyY, KeyZ, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Space,
+        Enter, Escape, Tab, Backspace, Delete, Insert, Home, End, PageUp, PageDown, ShiftLeft, ShiftRight, ControlLeft, ControlRight, AltLeft, AltRight,
+        SuperLeft, SuperRight, CapsLock, Minus, Equal, BracketLeft, BracketRight, Backslash, Semicolon, Quote, Backquote, Comma, Period, Slash,
+        IntlBackslash, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7,
+        Numpad8, Numpad9, NumpadAdd, NumpadSubtract, NumpadMultiply, NumpadDivide, NumpadDecimal, NumpadEnter,
+    ]
+};
+
 /// Opens a window called `title`. Short for [`App::new`] and [`App::run`].
 pub fn run<S: 'static>(
     title: &str,
@@ -53,12 +91,33 @@ pub struct App {
     size: (u32, u32),
     vsync: bool,
     validate: bool,
+    #[cfg(target_arch = "wasm32")]
+    canvas: Option<web_sys::HtmlCanvasElement>,
+    #[cfg(target_arch = "wasm32")]
+    ended: Option<Ended>,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+struct Ended(std::rc::Rc<dyn Fn(Result<(), String>)>);
+
+#[cfg(target_arch = "wasm32")]
+impl std::fmt::Debug for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Ended")
+    }
 }
 
 impl App {
     /// A window of 1280 by 720 that waits for the screen.
     pub fn new(title: &str) -> App {
-        App { title: title.into(), size: (1280, 720), vsync: true, validate: false }
+        App {
+            title: title.into(), size: (1280, 720), vsync: true, validate: false,
+            #[cfg(target_arch = "wasm32")]
+            canvas: None,
+            #[cfg(target_arch = "wasm32")]
+            ended: None,
+        }
     }
 
     /// Width and height of the window. In browsers, the page decides.
@@ -74,6 +133,19 @@ impl App {
     /// Lets Vulkan's validation layer check every call, if it is installed. Slow, and off by default.
     pub fn validate(self, on: bool) -> App {
         App { validate: on, ..self }
+    }
+
+    /// Draws on this canvas instead of a new one at the end of the page. The page has to give it a size in CSS.
+    #[cfg(target_arch = "wasm32")]
+    pub fn canvas(self, canvas: web_sys::HtmlCanvasElement) -> App {
+        App { canvas: Some(canvas), ..self }
+    }
+
+    /// Calls this once it stops, or if it cannot start. Otherwise mistakes go to the console, and to the element
+    /// with the id `message` if the page has one.
+    #[cfg(target_arch = "wasm32")]
+    pub fn ended(self, ended: impl Fn(Result<(), String>) + 'static) -> App {
+        App { ended: Some(Ended(std::rc::Rc::new(ended))), ..self }
     }
 
     /// Opens the window and stays until it is closed.
@@ -142,7 +214,7 @@ impl Context<'_> {
         self.frame.overlay(self.gfx.small_size())
     }
 
-    /// Closes the window after this frame. Does nothing in browsers.
+    /// Closes the window after this frame. In browsers it only stops if the page brought its own canvas.
     pub fn quit(&mut self) {
         *self.quit = true;
     }
@@ -282,7 +354,11 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
     #[cfg(target_arch = "wasm32")]
     fn open(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
         use winit::platform::web::{WindowAttributesExtWebSys, WindowExtWebSys};
-        let look = Window::default_attributes().with_title(&self.app.title).with_append(true);
+        let look = Window::default_attributes().with_title(&self.app.title);
+        let look = match &self.app.canvas {
+            Some(own) => look.with_canvas(Some(own.clone())),
+            None => look.with_append(true),
+        };
         let window = el.create_window(look).map_err(|e| e.to_string())?;
         let canvas = window.canvas().ok_or("no canvas")?;
         window.focus_window();
@@ -332,8 +408,12 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
 
     fn fail(&mut self, el: &ActiveEventLoop, result: Result<(), String>) {
         if let Err(e) = result {
-            tell(&e);
             self.gfx = None;
+            #[cfg(target_arch = "wasm32")]
+            match self.app.ended.take() {
+                Some(ended) => ended.0(Err(e.clone())),
+                None => tell(&e),
+            }
             self.error = Some(e);
             el.exit();
         }
@@ -413,9 +493,19 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
             }
             WindowEvent::RedrawRequested => match self.draw() {
                 Ok(true) => {}
-                Ok(false) => if cfg!(not(target_arch = "wasm32")) {
+                Ok(false) => {
+                    #[cfg(target_arch = "wasm32")]
+                    if self.app.canvas.is_none() {
+                        return;
+                    }
+                    // Before the window, whose canvas it draws on.
+                    self.gfx = None;
                     el.exit();
-                },
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(ended) = self.app.ended.take() {
+                        ended.0(Ok(()));
+                    }
+                }
                 Err(e) => self.fail(el, Err(e)),
             },
             _ => {}
@@ -463,6 +553,14 @@ mod tests {
         assert!((i.wasd().length() - 1.0).abs() < 1e-6);
         i.let_go();
         assert_eq!(i.wasd(), Vec2::ZERO);
+    }
+
+    #[test]
+    fn keys_have_names() {
+        for key in KEYS {
+            assert_eq!(key_named(&format!("{key:?}")), Some(*key));
+        }
+        assert_eq!([key_named("UP"), key_named("7"), key_named("shift"), key_named("")], [Some(Key::ArrowUp), Some(Key::Digit7), Some(Key::ShiftLeft), None]);
     }
 
     #[test]

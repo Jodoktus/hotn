@@ -18,11 +18,44 @@ jobs:
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # The oldest that it promises to work with, and a new one.
+        python: ["3.9", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install ./python
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+          python python/tests/test_hotn.py
+          python python/examples/picture.py
+      # There is no Vulkan driver here.
+      - if: runner.os == 'Windows'
+        run: python python/tests/test_hotn.py Things
   browser:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-unknown-unknown
+      - id: tool
+        run: echo "version=$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-${{ runner.os }}-${{ steps.tool.outputs.version }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --locked --version ${{ steps.tool.outputs.version }}
+      - run: js/build.sh
+      - run: node --test js/tests/hotn.test.js
       - run: cargo build --release --locked --example fly --target wasm32-unknown-unknown
   windows:
     runs-on: windows-latest

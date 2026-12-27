@@ -17,8 +17,8 @@
 
 use crate::camera::Camera;
 use crate::font::{HALO, WHITE};
-use crate::mesh::{cone, sprite, Builder, Level, Light, Ui};
-use glam::{Mat4, Vec3};
+use crate::mesh::{beam, cone, sprite, Builder, Level, Light, Ui};
+use glam::{Mat4, Vec3, Vec4};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::vulkan::Gfx;
@@ -418,9 +418,28 @@ impl Frame {
 
     /// A round, soft glow, `size` metres from its middle to its edge.
     pub fn glow(&mut self, at: Vec3, size: f32, color: Vec3) {
-        let m = &self.globals.view_proj;
-        let (right, up) = (m.row(0).truncate().normalize_or(Vec3::X), -m.row(1).truncate().normalize_or(Vec3::NEG_Y));
+        let (right, up) = self.facing();
         sprite(&mut self.add, right, up, at, size, 0.0, HALO | SOFT | EMISSIVE, color.extend(1.0));
+    }
+
+    /// What is to the right and up in the picture.
+    fn facing(&self) -> (Vec3, Vec3) {
+        let m = &self.globals.view_proj;
+        (m.row(0).truncate().normalize_or(Vec3::X), -m.row(1).truncate().normalize_or(Vec3::NEG_Y))
+    }
+
+    /// A square that faces the camera, `size` metres from its middle to its edges and turned by `spin`. It hides what
+    /// is behind it as far as its alpha says, so with the texture [`HALO`] it is a puff of smoke. Draw what is
+    /// further away first.
+    pub fn sprite(&mut self, at: Vec3, size: f32, spin: f32, tex: u32, color: Vec4) {
+        let (right, up) = self.facing();
+        sprite(&mut self.blend, right, up, at, size, spin, tex | SOFT, color);
+    }
+
+    /// A glowing line, for lasers and sparks. `width` is in metres.
+    pub fn beam(&mut self, from: Vec3, to: Vec3, width: f32, color: Vec3) {
+        let [x, y, z, _] = self.globals.cam;
+        beam(&mut self.add, Vec3::new(x, y, z), from, to, width / 2.0, WHITE | SOFT | EMISSIVE, color.extend(1.0));
     }
 
     /// A light that you can see: it shines `radius` metres far, and has a glow. For one without, use

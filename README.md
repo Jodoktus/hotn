@@ -1,6 +1,7 @@
 # hotn
 
-**Hack old things new.** A small 3D renderer in Rust that looks like an old console and runs on Vulkan, or in a browser.
+**Hack old things new.** A small 3D renderer that looks like an old console and runs on Vulkan, or in a browser.
+It is written in Rust, and you can use it from Rust, Python and JavaScript.
 
 **[Try it in your browser](https://jodoktus.github.io/hotn/)**
 
@@ -98,6 +99,47 @@ in a window and in a browser.
 
 [The guide](docs/GUIDE.md) covers the rest: levels, textures, lights, shadows, mirrors, collision, browsers and speed.
 
+## Python and JavaScript
+
+Both have everything above: shapes, lights, text, keys and mouse, collision and liquids. The names are the same.
+
+**[Python](python/README.md)** opens a window with Vulkan, or saves pictures without one. This needs Rust, too, and builds for
+a minute or two:
+
+```sh
+pip install "git+https://github.com/Jodoktus/hotn#subdirectory=python"
+```
+
+```python
+import hotn
+from hotn import Camera, Light, Mat4
+
+def draw(state, cx):
+    cx.look(Camera((0, 2, 5), (0, 0, 0)))
+    cx.frame.shapes(Light.day()).cube(Mat4.rotation_y(cx.time), (0, 0, 0), (1, 1, 1))
+
+hotn.run("Hello", None, draw)
+```
+
+**[JavaScript](js/README.md)** draws on any web page, and there is nothing to install:
+
+```html
+<!DOCTYPE html>
+<body>
+<script type="module">
+import init, { run, Camera, Light, Mat4 } from "https://jodoktus.github.io/hotn/js/hotn.js";
+
+await init();
+await run(null, (state, cx) => {
+  cx.look(new Camera([0, 2, 5], [0, 0, 0]));
+  cx.frame.shapes(Light.day()).cube(Mat4.rotationY(cx.time), [0, 0, 0], [1, 1, 1]);
+});
+</script>
+```
+
+[Play a small game in JavaScript](https://jodoktus.github.io/hotn/js/game.html), or read it in
+[`js/examples/game.html`](js/examples/game.html). [`python/examples/game.py`](python/examples/game.py) is the same in Python.
+
 ## Good to know
 
 - hotn is young, and its API can still change.
@@ -112,6 +154,9 @@ cargo test --release
 
 They draw real pictures without a window, so they need a Vulkan driver. A software one is enough, such as
 `mesa-vulkan-drivers` on Debian and Ubuntu.
+
+For Python, install it with `pip install ./python`, then run `python python/tests/test_hotn.py`. For JavaScript, run `js/build.sh`
+and then `node --test js/tests/hotn.test.js`.
 
 ## License
 
