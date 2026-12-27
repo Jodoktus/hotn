@@ -8,14 +8,11 @@ liquids, in a window or straight into a picture.
 
 ## Install
 
-You need Python 3.9 or newer, and a graphics driver with Vulkan.
+You need Python 3.9 or newer, [Rust](https://rustup.rs), and a graphics driver with Vulkan.
 
 ```sh
-pip install hotn
+pip install "git+https://github.com/Jodoktus/hotn#subdirectory=python"
 ```
-
-This is ready to use on Linux and Windows. Elsewhere pip builds it, which needs [Rust](https://rustup.rs) and takes a few
-minutes. It has not been tested on a Mac.
 
 ## Use it
 
