@@ -51,7 +51,7 @@ throwing balls, and a basin that fills with water. [Play it](https://jodoktus.gi
 For tools such as Vite:
 
 ```sh
-npm install https://jodoktus.github.io/hotn/js/hotn.tgz
+npm install @jodoktus/hotn
 ```
 
 Then it is `import init, { run } from "@jodoktus/hotn"`.

@@ -120,7 +120,8 @@ def draw(state, cx):
 hotn.run("Hello", None, draw)
 ```
 
-**[JavaScript](js/README.md)** draws on any web page, and there is nothing to install:
+**[JavaScript](js/README.md)** draws on any web page, and there is nothing to install
+(or `npm install @jodoktus/hotn`):
 
 ```html
 <!DOCTYPE html>
