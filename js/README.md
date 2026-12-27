@@ -54,7 +54,7 @@ For tools such as Vite:
 npm install https://jodoktus.github.io/hotn/js/hotn.tgz
 ```
 
-Then it is `import init, { run } from "hotn"`.
+Then it is `import init, { run } from "@jodoktus/hotn"`.
 
 ## Build it yourself
 

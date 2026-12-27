@@ -95,7 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: npm
-      url: https://www.npmjs.com/package/hotn
+      url: https://www.npmjs.com/package/@jodoktus/hotn
     permissions:
       id-token: write
     steps:
