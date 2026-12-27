@@ -46,6 +46,16 @@ To draw on a canvas of your own, give it a size in CSS and call `run(start, draw
 [The examples](https://github.com/Jodoktus/hotn/tree/main/js/examples) go on from there. `game.html` has walking, jumping,
 throwing balls, and a basin that fills with water. [Play it](https://jodoktus.github.io/hotn/js/game.html).
 
+## With npm
+
+For tools such as Vite:
+
+```sh
+npm install https://jodoktus.github.io/hotn/js/hotn.tgz
+```
+
+Then it is `import init, { run } from "hotn"`.
+
 ## Build it yourself
 
 You need [Rust](https://rustup.rs), Python 3, and the tools that `js/build.sh` asks for. The result is a folder that works
@@ -56,8 +66,6 @@ git clone https://github.com/Jodoktus/hotn
 hotn/js/build.sh my-app/hotn
 cd my-app && npm install ./hotn
 ```
-
-Then `import init, { run } from "hotn"` works in tools such as Vite.
 
 ## Coming from the guide
 

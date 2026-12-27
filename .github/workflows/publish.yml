@@ -1,0 +1,109 @@
+# Builds the packages for Python and JavaScript, and publishes them if you choose so. Run it by hand, from main.
+# PyPI and npm know this file by its name, so there is no password or token here.
+#
+# For a new version, change the number in Cargo.toml and add it to CHANGELOG.md first. A number can be used only once.
+# The crate is separate: `cargo publish`.
+name: Publish
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: Where to publish
+        type: choice
+        options: [nowhere, PyPI, npm]
+        default: nowhere
+permissions:
+  contents: read
+concurrency:
+  group: publish
+jobs:
+  wheels:
+    if: inputs.to != 'npm'
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          args: --release --locked --out ${{ github.workspace }}/dist
+          working-directory: python
+          manylinux: auto
+      # Only this file, not one from PyPI.
+      - run: pip install --no-index --find-links dist hotn
+      - run: python python/tests/test_hotn.py Things
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist
+  source:
+    if: inputs.to != 'npm'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          args: --out ${{ github.workspace }}/dist
+          working-directory: python
+      # What pip does where there is no ready-made package.
+      - run: pip install dist/*.tar.gz
+      - run: python python/tests/test_hotn.py Things
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source
+          path: dist
+  pypi:
+    needs: [wheels, source]
+    if: inputs.to == 'PyPI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/hotn/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+  javascript:
+    if: inputs.to != 'PyPI'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --locked --version "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')"
+      - run: js/build.sh
+      - run: node --test js/tests/hotn.test.js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: javascript
+          path: target/js/hotn.tgz
+  npm:
+    needs: javascript
+    if: inputs.to == 'npm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/hotn
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: javascript
+      - run: npm publish ./hotn.tgz

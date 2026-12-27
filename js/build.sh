@@ -3,7 +3,7 @@
 #
 #     js/build.sh [folder]     # target/js if you name none
 #
-# Needs the same as examples/web/build.sh.
+# Needs npm, and the same as examples/web/build.sh.
 set -eu
 cd "$(dirname "$0")/.."
 target=${CARGO_TARGET_DIR:-target}
@@ -29,3 +29,5 @@ grep -v 'Symbol.dispose' "$out/hotn.d.ts" > "$out/hotn.d.ts.new"
 mv "$out/hotn.d.ts.new" "$out/hotn.d.ts"
 cp js/README.md js/LICENSE "$out"
 sed "s/\"0.0.0\"/\"$own\"/" js/package.json > "$out/package.json"
+# The same as one file, for npm.
+(cd "$out" && rm -f hotn.tgz && mv "$(npm pack --silent)" hotn.tgz)
