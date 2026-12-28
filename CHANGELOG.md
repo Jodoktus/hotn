@@ -1,5 +1,13 @@
 # Changes
 
+## Next
+
+- Faster, with the same results: shapes, text and `World::step` take about half the time, and balls and crowds of bodies
+  much less. Water and pictures without a window are faster, too. In Python and JavaScript, calls that take points and
+  colours cost less.
+- `Gfx::picture_with` hands you the pixels without copying them, for videos.
+- `cargo run --release --example api` times the calls that fill a frame and move bodies.
+
 ## 0.4.0
 
 - `Globals::set_filter` turns the picture into ASCII letters, comic dots, a blueprint and more. `Gfx::add_filter` adds

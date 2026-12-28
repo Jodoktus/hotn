@@ -18,8 +18,10 @@
 //! ```
 use crate::gfx::{LevelVertex, Vertex, SKY};
 use crate::mesh::Level;
-use glam::{IVec3, Quat, Vec3};
+use glam::{IVec3, Quat, Vec3, Vec3A};
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::Range;
 
 /// Steeper ground than this does not hold a player. It is the height of the ground's normal, so about 45 degrees.
 const WALKABLE: f32 = 0.7;
@@ -187,22 +189,54 @@ impl Triangle {
         best
     }
 
-    fn touch(&self, body: &Body) -> Option<Touch> {
-        let (low, high) = body.line();
-        let (min, max) = self.bounds();
-        let r = Vec3::splat(body.radius);
-        if min.cmpgt(high + r).any() || max.cmplt(low - r).any() {
-            return None;
-        }
+    /// Where a body with this line inside touches it.
+    fn touch(&self, (low, high): (Vec3, Vec3), radius: f32) -> Option<Touch> {
         let (on, at) = self.near(low, high);
         let away = on - at;
         let far = away.length();
-        if far >= body.radius {
+        if far >= radius {
             return None;
         }
         let [a, b, c] = self.0;
         let normal = if far > 1e-5 { away / far } else { (b - a).cross(c - a).normalize_or(Vec3::Y) };
-        Some(Touch { normal, depth: body.radius - far, moving: false })
+        Some(Touch { normal, depth: radius - far, moving: false })
+    }
+}
+
+/// The box around something.
+#[derive(Clone, Copy)]
+struct Bounds {
+    min: Vec3A,
+    max: Vec3A,
+}
+
+impl Bounds {
+    fn new((min, max): (Vec3, Vec3)) -> Bounds {
+        Bounds { min: min.into(), max: max.into() }
+    }
+
+    #[inline]
+    fn misses(&self, other: &Bounds) -> bool {
+        self.min.cmpgt(other.max).any() || self.max.cmplt(other.min).any()
+    }
+}
+
+/// Mixes the three numbers of a cell. The usual hasher keeps attackers out, which costs a lot and is no use here.
+#[derive(Default)]
+struct Mix(u64);
+
+impl Hasher for Mix {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.write_i32(*b as i32));
+    }
+
+    fn write_i32(&mut self, n: i32) {
+        self.0 = (self.0.rotate_left(5) ^ n as u32 as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+
+    fn finish(&self) -> u64 {
+        // The table looks at the lowest and the highest bits, and only the high ones are well mixed.
+        self.0 ^ self.0 >> 32
     }
 }
 
@@ -231,10 +265,15 @@ pub struct World {
     /// Metres per second, every second.
     pub gravity: f32,
     pub(crate) level: Vec<Triangle>,
-    cells: HashMap<IVec3, Vec<u32>>,
-    /// Triangles that are too large for the grid, such as the ground.
-    large: Vec<u32>,
-    moving: Vec<Triangle>,
+    /// Which part of `list` and `bounds` belongs to a cell of the grid.
+    cells: HashMap<IVec3, Range<u32>, BuildHasherDefault<Mix>>,
+    /// Places in `level`, cell by cell. Triangles that are too large for the grid, such as the ground, come last.
+    list: Vec<u32>,
+    /// The box around each triangle in `list`. Most are out of reach, and this tells without looking at them.
+    bounds: Vec<Bounds>,
+    /// Where the large ones start in `list`.
+    large: usize,
+    moving: Vec<(Triangle, Bounds)>,
 }
 
 fn cell(p: Vec3) -> IVec3 {
@@ -256,6 +295,11 @@ impl World {
     /// Takes the level mesh, as `Gfx::set_static` does. All of it becomes solid.
     pub fn new(vertices: &[LevelVertex], indices: &[u32]) -> World {
         let mut w = World { gravity: 9.81, ..World::default() };
+        // For each entry in the grid, the number of its cell and the triangle.
+        let (mut entries, mut large): (Vec<(u32, u32)>, Vec<u32>) = (vec![], vec![]);
+        let mut sizes: Vec<u32> = vec![];
+        // Neighbours in the list are mostly in the same cell.
+        let mut last: Option<(IVec3, u32)> = None;
         for t in indices.chunks_exact(3) {
             let t = [t[0], t[1], t[2]].map(|i| &vertices[i as usize]);
             if t[0].tex & SKY != 0 {
@@ -271,17 +315,46 @@ impl World {
             let (low, high) = (cell(min - 0.01), cell(max + 0.01));
             let size = (high - low + 1).as_i64vec3();
             if size.x * size.y * size.z > 256 {
-                w.large.push(n);
+                large.push(n);
                 continue;
             }
             for x in low.x..=high.x {
                 for y in low.y..=high.y {
                     for z in low.z..=high.z {
-                        w.cells.entry(IVec3::new(x, y, z)).or_default().push(n);
+                        let at = IVec3::new(x, y, z);
+                        let number = last.filter(|l| l.0 == at).map_or_else(|| {
+                            // Until all are counted, the range holds only the number of the cell.
+                            let new = sizes.len() as u32;
+                            let number = w.cells.entry(at).or_insert(new..new).start;
+                            if number == new {
+                                sizes.push(0);
+                            }
+                            number
+                        }, |l| l.1);
+                        last = Some((at, number));
+                        sizes[number as usize] += 1;
+                        entries.push((number, n));
                     }
                 }
             }
         }
+        let mut ends = sizes;
+        let mut sum = 0;
+        for n in &mut ends {
+            // Starts for now. Filling in the cells moves them on to the ends.
+            sum += std::mem::replace(n, sum);
+        }
+        let starts = ends.clone();
+        w.list = vec![0; entries.len()];
+        for (cell, n) in entries {
+            let at = &mut ends[cell as usize];
+            w.list[*at as usize] = n;
+            *at += 1;
+        }
+        w.cells.values_mut().for_each(|r| *r = starts[r.start as usize]..ends[r.start as usize]);
+        w.large = w.list.len();
+        w.list.append(&mut large);
+        w.bounds = w.list.iter().map(|i| Bounds::new(w.level[*i as usize].bounds())).collect();
         w
     }
 
@@ -290,41 +363,52 @@ impl World {
     pub fn set_moving(&mut self, triangles: &[Vertex]) {
         self.moving.clear();
         let reach = |b: &Body| Vec3::new(b.radius, b.height / 2.0, b.radius) + 1.0;
-        let near: Vec<_> = self.bodies.iter().filter(|b| !b.fixed).map(|b| (b.pos - reach(b), b.pos + reach(b))).collect();
+        let near: Vec<_> = self.bodies.iter().filter(|b| !b.fixed).map(|b| Bounds::new((b.pos - reach(b), b.pos + reach(b)))).collect();
+        let Some(all) = near.iter().copied().reduce(|a, b| Bounds { min: a.min.min(b.min), max: a.max.max(b.max) }) else { return };
         for t in triangles.chunks_exact(3) {
             let (tex, t) = (t[0].tex, Triangle([t[0].pos.into(), t[1].pos.into(), t[2].pos.into()]));
-            let (min, max) = t.bounds();
-            if tex & SKY == 0 && near.iter().any(|(low, high)| min.cmple(*high).all() && max.cmpge(*low).all()) && !t.is_flat() {
-                self.moving.push(t);
+            let bounds = Bounds::new(t.bounds());
+            if tex & SKY == 0 && !bounds.misses(&all) && near.iter().any(|b| !bounds.misses(b)) && !t.is_flat() {
+                self.moving.push((t, bounds));
             }
         }
-    }
-
-    /// Calls `f` for the triangles that could touch `body`. Some come more than once.
-    fn around(&self, body: &Body, mut f: impl FnMut(&Triangle, bool)) {
-        let reach = Vec3::new(body.radius, body.height / 2.0, body.radius);
-        let (low, high) = (cell(body.pos - reach), cell(body.pos + reach));
-        for x in low.x..=high.x {
-            for y in low.y..=high.y {
-                for z in low.z..=high.z {
-                    for i in self.cells.get(&IVec3::new(x, y, z)).into_iter().flatten() {
-                        f(&self.level[*i as usize], false);
-                    }
-                }
-            }
-        }
-        self.large.iter().for_each(|i| f(&self.level[*i as usize], false));
-        self.moving.iter().for_each(|t| f(t, true));
     }
 
     /// The deepest touch.
     fn deepest(&self, body: &Body) -> Option<Touch> {
         let mut best: Option<Touch> = None;
-        self.around(body, |t, moving| {
-            if let Some(t) = t.touch(body).filter(|t| best.is_none_or(|b| t.depth > b.depth)) {
+        let line = body.line();
+        let skin = Bounds::new((line.0 - body.radius, line.1 + body.radius));
+        let mut look = |t: &Triangle, moving: bool| {
+            if let Some(t) = t.touch(line, body.radius).filter(|t| best.is_none_or(|b| t.depth > b.depth)) {
                 best = Some(Touch { moving, ..t });
             }
-        });
+        };
+        let mut part = |r: Range<usize>| {
+            for (b, i) in self.bounds[r.clone()].iter().zip(&self.list[r]) {
+                if !b.misses(&skin) {
+                    look(&self.level[*i as usize], false);
+                }
+            }
+        };
+        let reach = Vec3::new(body.radius, body.height / 2.0, body.radius);
+        let (low, high) = (cell(body.pos - reach), cell(body.pos + reach));
+        // Some triangles come more than once.
+        for x in low.x..=high.x {
+            for y in low.y..=high.y {
+                for z in low.z..=high.z {
+                    if let Some(r) = self.cells.get(&IVec3::new(x, y, z)) {
+                        part(r.start as usize..r.end as usize);
+                    }
+                }
+            }
+        }
+        part(self.large..self.list.len());
+        for (t, b) in &self.moving {
+            if !b.misses(&skin) {
+                look(t, true);
+            }
+        }
         best
     }
 
@@ -360,10 +444,16 @@ impl World {
             }
         }
         // Then against each other.
+        let mut spots = Spots::default();
+        self.bodies.iter().for_each(|b| spots.add(b));
         for i in 0..self.bodies.len() {
-            for j in i + 1..self.bodies.len() {
+            let mut from = i + 1;
+            while let Some(j) = spots.next(i, from) {
                 let (first, rest) = self.bodies.split_at_mut(j);
                 collide(&mut first[i], &mut rest[0]);
+                spots.set(i, &first[i]);
+                spots.set(j, &rest[0]);
+                from = j + 1;
             }
         }
     }
@@ -430,6 +520,46 @@ impl World {
         }
         b.pos.y += free;
         true
+    }
+}
+
+/// Where bodies are as seen from above. Side by side in memory, eight can be compared at once.
+#[derive(Default)]
+struct Spots {
+    x: Vec<f32>,
+    z: Vec<f32>,
+    radius: Vec<f32>,
+}
+
+impl Spots {
+    fn add(&mut self, b: &Body) {
+        self.x.push(b.pos.x);
+        self.z.push(b.pos.z);
+        self.radius.push(b.radius);
+    }
+
+    fn set(&mut self, i: usize, b: &Body) {
+        (self.x[i], self.z[i]) = (b.pos.x, b.pos.z);
+    }
+
+    /// The first body in the list, starting at `from`, that could touch body `i`.
+    fn next(&self, i: usize, from: usize) -> Option<usize> {
+        let (x, z, radius) = (self.x[i], self.z[i], self.radius[i]);
+        // A little more than they reach, for rounding. Numbers that make no sense count as near.
+        let far = |x2: f32, z2: f32, r2: f32| {
+            let (dx, dz, reach) = (x - x2, z - z2, radius + r2);
+            dx * dx + dz * dz > reach * reach * 1.001
+        };
+        let (xs, zs, rs) = (&self.x[from..], &self.z[from..], &self.radius[from..]);
+        let mut at = 0;
+        for ((x, z), r) in xs.chunks_exact(8).zip(zs.chunks_exact(8)).zip(rs.chunks_exact(8)) {
+            if (0..8).fold(true, |all, k| all & far(x[k], z[k], r[k])) {
+                at += 8;
+            } else {
+                break;
+            }
+        }
+        (at..xs.len()).find(|k| !far(xs[*k], zs[*k], rs[*k])).map(|k| from + k)
     }
 }
 
@@ -545,6 +675,30 @@ mod tests {
                 assert!(x.pos.distance(a.pos) + y.pos.distance(b.pos) < 0.05, "{:?} is in {:?}", a.pos, b.pos);
             }
         }
+    }
+
+    #[test]
+    fn spots_miss_nobody() {
+        let mut spots = Spots::default();
+        let bodies: Vec<_> = (0..100).map(|i| {
+            let i = i as f32;
+            Body::ball(Vec3::new((i * 7.3).sin() * 4.0, 0.0, (i * 3.1).cos() * 4.0), 0.2 + (i * 1.7).sin().abs() * 0.3)
+        }).collect();
+        bodies.iter().for_each(|b| spots.add(b));
+        let mut count = 0;
+        for (i, a) in bodies.iter().enumerate() {
+            let mut from = i + 1;
+            for (j, b) in bodies.iter().enumerate().skip(i + 1) {
+                if a.pos.distance(b.pos) < a.radius + b.radius {
+                    while from < j && spots.next(i, from) != Some(j) {
+                        from += 1;
+                    }
+                    assert_eq!(spots.next(i, from), Some(j), "{i} and {j}");
+                    (from, count) = (j + 1, count + 1);
+                }
+            }
+        }
+        assert!(count > 100, "{count}");
     }
 
     #[test]

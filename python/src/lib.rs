@@ -8,8 +8,9 @@ use engine::gfx::TEX_SIZE;
 use engine::glam::{Mat4 as M4, Quat, Vec2, Vec3, Vec4};
 use engine::{app, camera, collide, font, gfx, liquid, mesh, texture};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyTuple};
+use pyo3::types::{PyBytes, PyList, PyTuple};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -22,10 +23,49 @@ impl<'a, 'py, const N: usize> FromPyObject<'a, 'py> for Numbers<N> {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        let all: Vec<f32> = ob.try_iter()?.map(|v| v?.extract()).collect::<PyResult<_>>()?;
-        let n = all.len();
-        all.try_into().map(Numbers).map_err(|_| PyValueError::new_err(format!("expected {N} numbers, not {n}")))
+        let (all, n) = numbers(ob)?;
+        if n == N { Ok(Numbers(all)) } else { Err(PyValueError::new_err(format!("expected {N} numbers, not {n}"))) }
     }
+}
+
+/// The first numbers in `ob`, and how many there are. This runs for nearly every argument, so it has a short way for
+/// tuples and lists.
+#[inline]
+fn numbers<const N: usize>(ob: Borrowed<PyAny>) -> PyResult<([f32; N], usize)> {
+    if let Ok(t) = ob.cast::<PyTuple>() {
+        few(t.len(), |i| t.get_borrowed_item(i)?.extract())
+    } else if let Ok(l) = ob.cast::<PyList>() {
+        few(l.len(), |i| l.get_item(i)?.extract())
+    } else {
+        any(ob)
+    }
+}
+
+fn few<const N: usize>(n: usize, get: impl Fn(usize) -> PyResult<f32>) -> PyResult<([f32; N], usize)> {
+    let mut out = [0.0; N];
+    for (i, o) in out.iter_mut().enumerate().take(n) {
+        *o = get(i)?;
+    }
+    Ok((out, n))
+}
+
+/// The slow way, for everything else.
+fn any<const N: usize>(ob: Borrowed<PyAny>) -> PyResult<([f32; N], usize)> {
+    // Going through a numpy array makes an object for each number. This is quicker.
+    if let Ok(l) = ob.call_method0(intern!(ob.py(), "tolist")) {
+        if let Ok(l) = l.cast::<PyList>() {
+            return few(l.len(), |i| l.get_item(i)?.extract());
+        }
+    }
+    let (mut out, mut n) = ([0.0; N], 0);
+    for v in ob.try_iter()? {
+        let v = v?.extract()?;
+        if let Some(o) = out.get_mut(n) {
+            *o = v;
+        }
+        n += 1;
+    }
+    Ok((out, n))
 }
 
 /// A filter by its name, or one that `Gfx.add_filter` returned.
@@ -57,11 +97,10 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Color {
     type Error = PyErr;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        let all: Vec<f32> = ob.try_iter()?.map(|v| v?.extract()).collect::<PyResult<_>>()?;
-        match all[..] {
-            [r, g, b] => Ok(Color([r, g, b, 1.0])),
-            [r, g, b, a] => Ok(Color([r, g, b, a])),
-            _ => Err(PyValueError::new_err(format!("a colour has 3 or 4 numbers, not {}", all.len()))),
+        match numbers(ob)? {
+            ([r, g, b, _], 3) => Ok(Color([r, g, b, 1.0])),
+            (all, 4) => Ok(Color(all)),
+            (_, n) => Err(PyValueError::new_err(format!("a colour has 3 or 4 numbers, not {n}"))),
         }
     }
 }
@@ -618,9 +657,9 @@ struct Gfx {
 }
 
 impl Gfx {
-    fn draw(&mut self, frame: &mut Frame) -> PyResult<Vec<u8>> {
+    fn draw<T>(&mut self, frame: &mut Frame, work: impl FnOnce(&[u8]) -> T) -> PyResult<T> {
         match &mut self.inner {
-            Renderer::Own(g) => g.picture(&mut frame.0).map_err(wrong),
+            Renderer::Own(g) => g.picture_with(&mut frame.0, work).map_err(wrong),
             Renderer::Window(_) => Err(wrong("a picture can only be returned without a window: use Gfx(width, height)".into())),
         }
     }
@@ -686,13 +725,12 @@ impl Gfx {
     }
 
     fn picture<'py>(&mut self, py: Python<'py>, frame: &mut Frame) -> PyResult<Bound<'py, PyBytes>> {
-        Ok(PyBytes::new(py, &self.draw(frame)?))
+        self.draw(frame, |rgba| PyBytes::new(py, rgba))
     }
 
     fn save(&mut self, frame: &mut Frame, path: PathBuf) -> PyResult<()> {
-        let rgba = self.draw(frame)?;
         // The picture has nothing to see through.
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let rgb: Vec<u8> = self.draw(frame, |rgba| rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect())?;
         let mut out = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), self.full.0, self.full.1);
         out.set_color(png::ColorType::Rgb);
         out.set_depth(png::BitDepth::Eight);

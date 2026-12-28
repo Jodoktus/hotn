@@ -108,6 +108,9 @@ fn picture() -> Result<Vec<u8>, String> {
 }
 ```
 
+For many pictures, such as those of a video, `gfx.picture_with(&mut frame, |rgba| ...)` hands you the pixels without
+copying them.
+
 `Gfx::new` has all options. With its `validate`, Vulkan's validation layer checks every call, if it is installed.
 
 ## Conventions

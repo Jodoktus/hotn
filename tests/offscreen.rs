@@ -285,6 +285,7 @@ fn easy_calls_put_things_where_they_belong() {
     f.shapes(Light::day()).sphere(&Mat4::from_translation(vec3(1.5, 0.0, 0.0)), 0.6, WHITE | EMISSIVE, Vec3::Y);
     f.glow(vec3(0.0, 1.8, 0.0), 0.6, Vec3::Z * 3.0);
     let px = g.picture(&mut f).unwrap();
+    assert!(g.picture_with(&mut f, |rgba| rgba == px).unwrap(), "both ways give the same picture");
     // 540 rows show 2 * 5 * tan(0.5) metres.
     let spot = |x: f32, y: f32| at(&px, (480.0 + x * 98.8) as u32, (270.0 - y * 98.8) as u32);
     let [r, _, b] = spot(-1.5, 0.0);

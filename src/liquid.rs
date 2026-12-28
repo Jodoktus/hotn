@@ -29,7 +29,7 @@ use crate::collide::{Body, Triangle, World};
 use crate::font::WHITE;
 use crate::gfx::{Frame, Vertex, EMISSIVE, LIQUID, SOFT};
 use crate::mesh::Light;
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Mat4, Vec3, Vec4};
 
 /// How far drops feel each other, in drops.
 const REACH: f32 = 2.0;
@@ -222,6 +222,9 @@ impl Liquid {
         let from: Vec<Vec3> = order.iter().map(|i| self.drops[*i as usize].pos).collect();
         let mut to: Vec<Vec3> = order.iter().map(|i| to[*i as usize]).collect();
         let n = to.len();
+        if n == 0 {
+            return;
+        }
         let (rest, reached) = (1.0 / self.rest, 1.0 / reach);
         // Only drops that can get to a body need to look at it.
         let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
@@ -229,50 +232,63 @@ impl Liquid {
             let half = Vec3::new(b.radius, b.height.max(b.radius * 2.0) / 2.0, b.radius) + size;
             (low, high) = (low.min(b.pos - half), high.max(b.pos + half));
         }
-        let (mut dense, mut slope, mut sum) = (vec![0.0f32; n], vec![Vec3::ZERO; n], vec![0.0f32; n]);
-        let mut push = vec![Vec3::ZERO; n];
+        // The slope of the density, then the density itself.
+        let mut slope = vec![Vec4::ZERO; n];
+        let (mut dense, mut sum) = (vec![0.0f32; n], vec![0.0f32; n]);
+        let mut push = vec![Vec4::ZERO; n];
         let mut stuck = vec![false; n];
-        let mut links: Vec<(u32, u32, Vec3)> = Vec::with_capacity(pairs.len());
+        // For each pair, how it pushes the first drop, and how much it counts.
+        let mut links = vec![Vec4::ZERO; pairs.len().next_multiple_of(LANES)];
         for _ in 0..ROUNDS {
             // Lengths are in units of `reach` here, so that every size of drops behaves the same.
-            dense.fill(1.0);
-            slope.fill(Vec3::ZERO);
+            slope.fill(Vec4::W);
             sum.fill(0.0);
-            push.fill(Vec3::ZERO);
-            links.clear();
-            for &(i, j) in &pairs {
-                let (a, b) = (i as usize, j as usize);
-                let away = (to[a] - to[b]) * reached;
-                let far = away.length_squared();
-                if far >= 1.0 {
-                    continue;
+            push.fill(Vec4::ZERO);
+            // What the first drop of a pair gets so far. It stays the same for many pairs in a row, and waiting for
+            // the memory each time would take longer than all the rest.
+            let (mut own, mut own_slope, mut own_sum) = (0, slope[0], sum[0]);
+            for (some, links) in pairs.chunks(LANES).zip(links.chunks_exact_mut(LANES)) {
+                // Several at once, which processors are good at. Adding up goes one by one, always in the same order.
+                let mut away = [[0.0; LANES]; 3];
+                for (k, &(i, j)) in some.iter().enumerate() {
+                    let d = (to[i as usize] - to[j as usize]) * reached;
+                    (away[0][k], away[1][k], away[2][k]) = (d.x, d.y, d.z);
                 }
-                let far = far.sqrt();
-                let w = near(far);
-                dense[a] += w;
-                dense[b] += w;
-                let dir = if far > 1e-4 { away / far } else { Vec3::Y };
-                let g = dir * (-3.0 * (1.0 - far) * (1.0 - far) * rest);
-                slope[a] += g;
-                slope[b] -= g;
-                let g2 = g.length_squared();
-                sum[a] += g2;
-                sum[b] += g2;
-                links.push((i, j, g));
+                let square = pressure(&away, rest, links);
+                for ((&(i, j), link), square) in some.iter().zip(links).zip(square) {
+                    let (a, b) = (i as usize, j as usize);
+                    if a != own {
+                        (slope[own], sum[own]) = (own_slope, own_sum);
+                        (own, own_slope, own_sum) = (a, slope[a], sum[a]);
+                    }
+                    own_slope += *link;
+                    own_sum += square;
+                    // The other way round, but it counts as much.
+                    slope[b] += *link * Vec4::new(-1.0, -1.0, -1.0, 1.0);
+                    sum[b] += square;
+                }
             }
+            (slope[own], sum[own]) = (own_slope, own_sum);
             for i in 0..n {
                 // Too dense pushes. Too thin pulls a little, which holds drops and jets together.
-                let much = dense[i] * rest - 1.0;
+                let much = slope[i].w * rest - 1.0;
                 let much = if much < 0.0 { (much * 0.04).max(-0.012) } else { much };
-                dense[i] = -much / (slope[i].length_squared() + sum[i] + 0.35);
+                dense[i] = -much / (slope[i].truncate().length_squared() + sum[i] + 0.35);
             }
-            for &(i, j, g) in &links {
-                let p = g * (dense[i as usize] + dense[j as usize]);
-                push[i as usize] += p;
-                push[j as usize] -= p;
+            let (mut own, mut own_push) = (0, push[0]);
+            for (&(i, j), link) in pairs.iter().zip(&links) {
+                let (a, b) = (i as usize, j as usize);
+                let p = *link * (dense[a] + dense[b]);
+                if a != own {
+                    push[own] = own_push;
+                    (own, own_push) = (a, push[a]);
+                }
+                own_push += p;
+                push[b] -= p;
             }
+            push[own] = own_push;
             for i in 0..n {
-                let mut p = to[i] + (push[i] * reach).clamp_length_max(size * 0.4);
+                let mut p = to[i] + (push[i].truncate() * reach).clamp_length_max(size * 0.4);
                 if p.cmpge(low).all() && p.cmple(high).all() {
                     for b in bodies.iter() {
                         p = outside(b, p, size * 0.35).unwrap_or(p);
@@ -288,18 +304,18 @@ impl Liquid {
         let thick = self.thick.clamp(0.0, 1.0);
         let share = |rate: f32| 1.0 - (-rate * seconds).exp();
         let (inner, outer) = (share(2.5 + thick * thick * 300.0), share(thick * thick * 60.0));
-        push.fill(Vec3::ZERO);
+        push.fill(Vec4::ZERO);
         sum.fill(1e-6);
-        for &(i, j, g) in &links {
-            let (a, b, w) = (i as usize, j as usize, g.length());
-            let p = (speed[b] - speed[a]) * w;
+        for (&(i, j), link) in pairs.iter().zip(&links) {
+            let (a, b, w) = (i as usize, j as usize, link.truncate().length());
+            let p = ((speed[b] - speed[a]) * w).extend(0.0);
             push[a] += p;
             push[b] -= p;
             sum[a] += w;
             sum[b] += w;
         }
         for (i, d) in order.iter().enumerate() {
-            let speed = speed[i] + push[i] / sum[i] * inner;
+            let speed = speed[i] + push[i].truncate() / sum[i] * inner;
             self.drops[*d as usize] = Drop { pos: to[i], speed: if stuck[i] { speed * (1.0 - outer) } else { speed } };
         }
         for b in bodies.iter_mut().filter(|b| !b.fixed) {
@@ -372,8 +388,9 @@ impl Liquid {
         let (dx, dy) = (n.x as usize, (n.x * n.y) as usize);
         let index = |p: IVec3| p.x as usize + p.y as usize * dx + p.z as usize * dy;
         // Around each point, the middle of the drops that are near. The skin has the same distance to it everywhere,
-        // which makes a flat top out of round drops.
-        let mut sums = vec![(Vec3::ZERO, 0.0f32, 0.0f32); dy * n.z as usize];
+        // which makes a flat top out of round drops. The last
+        // number of the first is how much they count together, and the second is foam.
+        let mut sums = vec![(Vec4::ZERO, 0.0f32); dy * n.z as usize];
         let r = wide / cell;
         let shrink = 1.0 / (r * r);
         for d in &self.drops {
@@ -387,19 +404,16 @@ impl Liquid {
                     let row = index(IVec3::new(a.x, y, z));
                     for (x, s) in (a.x..=b.x).zip(&mut sums[row..]) {
                         let away = Vec3::new(x as f32 - p.x, up, deep);
-                        let w = 1.0 - away.length_squared() * shrink;
-                        if w > 0.0 {
-                            let w = w * w * w;
-                            s.0 += away * w;
-                            s.1 += w;
-                            s.2 += fast * w;
-                        }
+                        let w = (1.0 - away.length_squared() * shrink).max(0.0);
+                        let w = w * w * w;
+                        s.0 += away.extend(1.0) * w;
+                        s.1 += fast * w;
                     }
                 }
             }
         }
         let skin = self.size / cell * 0.75;
-        let far: Vec<f32> = sums.iter().map(|(p, w, _)| if *w > 1e-6 { (*p / *w).length() - skin } else { r - skin }).collect();
+        let far: Vec<f32> = sums.iter().map(|(p, _)| if p.w > 1e-6 { (p.truncate() / p.w).length() - skin } else { r - skin }).collect();
         // One corner for each cell that the skin runs through, in the middle of where it cuts the edges.
         const CORNERS: [IVec3; 8] = [
             IVec3::new(0, 0, 0), IVec3::new(1, 0, 0), IVec3::new(0, 1, 0), IVec3::new(1, 1, 0),
@@ -432,7 +446,7 @@ impl Liquid {
                         v[4] + v[5] + v[6] + v[7] - v[0] - v[1] - v[2] - v[3],
                     );
                     which[i] = points.len() as u32;
-                    let foam = sums[i].2 / sums[i].1.max(1e-6);
+                    let foam = sums[i].1 / sums[i].0.w.max(1e-6);
                     points.push((((p + low).as_vec3() + sum / cuts) * cell, slope.normalize_or(Vec3::Y), foam));
                 }
             }
@@ -462,7 +476,39 @@ impl Liquid {
 
 /// How much a neighbour counts, at 0 to 1 times the reach.
 fn near(far: f32) -> f32 {
-    (1.0 - far).max(0.0).powi(3)
+    let w = (1.0 - far).max(0.0);
+    w * w * w
+}
+
+/// How many pairs `pressure` looks at together.
+const LANES: usize = 8;
+
+/// For drops that are `away` from each other, in units of the reach. Fills in how the first of each pair is pushed and,
+/// as the last number, how much they count. Both are zero if they are too far apart. Returns the squares of the pushes.
+#[inline]
+fn pressure(away: &[[f32; LANES]; 3], rest: f32, links: &mut [Vec4]) -> [f32; LANES] {
+    // Three directions, then how much it counts.
+    let (mut all, mut square) = ([[0.0; LANES]; 4], [0.0; LANES]);
+    for k in 0..LANES {
+        let (x, y, z) = (away[0][k], away[1][k], away[2][k]);
+        let far = x * x + y * y + z * z;
+        let touches = far < 1.0;
+        let far = far.sqrt();
+        let steep = if touches { -3.0 * (1.0 - far) * (1.0 - far) * rest } else { 0.0 };
+        // Right on top of each other, one goes up.
+        let (apart, by) = (far > 1e-4, if far > 1e-4 { far } else { 1.0 });
+        let x = if apart { x / by } else { 0.0 } * steep;
+        let y = if apart { y / by } else { 1.0 } * steep;
+        let z = if apart { z / by } else { 0.0 } * steep;
+        (all[0][k], all[1][k], all[2][k], all[3][k]) = (x, y, z, near(far));
+        square[k] = x * x + y * y + z * z;
+    }
+    for (half, links) in links.chunks_exact_mut(4).enumerate() {
+        let row = |i: usize| Vec4::from_slice(&all[i][half * 4..]);
+        let turned = Mat4::from_cols(row(0), row(1), row(2), row(3)).transpose();
+        links.copy_from_slice(&[turned.x_axis, turned.y_axis, turned.z_axis, turned.w_axis]);
+    }
+    square
 }
 
 /// The point closest to `p` on the line inside a body.
@@ -487,8 +533,7 @@ fn pack(n: Vec3) -> [f32; 2] {
 
 /// The points in an order that keeps neighbours together, and all pairs in that order that are close enough.
 fn pairs(at: &[Vec3], reach: f32) -> (Vec<u32>, Vec<(u32, u32)>) {
-    let mut out = Vec::with_capacity(at.len() * 18);
-    let Some(low) = at.iter().copied().reduce(Vec3::min) else { return (vec![], out) };
+    let Some(low) = at.iter().copied().reduce(Vec3::min) else { return (vec![], vec![]) };
     let high = at.iter().copied().fold(low, Vec3::max);
     let n = ((high - low) / reach).as_ivec3() + 1;
     let cell = |p: Vec3| ((p - low) / reach).as_ivec3().min(n - 1);
@@ -504,6 +549,7 @@ fn pairs(at: &[Vec3], reach: f32) -> (Vec<u32>, Vec<(u32, u32)>) {
     }
     let at: Vec<Vec3> = order.iter().map(|i| at[*i as usize]).collect();
     let far = reach * reach;
+    let (mut out, mut count) = (vec![(0, 0); at.len() * 18], 0);
     for (i, p) in at.iter().enumerate() {
         let c = cell(*p);
         let row = |x: i32, y: i32, z: i32| {
@@ -516,13 +562,17 @@ fn pairs(at: &[Vec3], reach: f32) -> (Vec<u32>, Vec<(u32, u32)>) {
         // Only those that come later, so that each pair is found once.
         let own = i + 1..row(c.x, c.y, c.z).end;
         for near in [own, row(c.x - 1, c.y + 1, c.z), row(c.x - 1, c.y - 1, c.z + 1), row(c.x - 1, c.y, c.z + 1), row(c.x - 1, c.y + 1, c.z + 1)] {
-            for j in near {
-                if p.distance_squared(at[j]) < far {
-                    out.push((i as u32, j as u32));
-                }
+            if out.len() < count + near.len() {
+                out.resize((count + near.len()) * 2, (0, 0));
+            }
+            // Writes down every one and keeps the close ones. About half are, so a branch would mostly guess wrong.
+            for (j, other) in near.clone().zip(&at[near]) {
+                out[count] = (i as u32, j as u32);
+                count += (p.distance_squared(*other) < far) as usize;
             }
         }
     }
+    out.truncate(count);
     (order, out)
 }
 
