@@ -74,7 +74,16 @@ fn mat(v: &[f32]) -> Res<M4> {
 
 /// An array of small arrays.
 fn list<const N: usize>(all: &Array) -> Res<Vec<[f32; N]>> {
-    all.iter().map(|v| nums(&Float32Array::new(&v).to_vec())).collect()
+    all.iter().map(|v| {
+        // Nearly always a plain array of numbers, which needs no copy of its own.
+        if let Some(a) = v.dyn_ref::<Array>().filter(|a| a.length() as usize == N) {
+            let mut out = [0.0; N];
+            if out.iter_mut().zip(0..).all(|(o, i)| a.get(i).as_f64().map(|n| *o = n as f32).is_some()) {
+                return Ok(out);
+            }
+        }
+        nums(&Float32Array::new(&v).to_vec())
+    }).collect()
 }
 
 /// Makes matrices, which move and turn things.

@@ -57,6 +57,8 @@ struct Sized {
     out_fbs: Vec<vk::Framebuffer>,
     rendered: Vec<vk::Semaphore>,
     offscreen: Option<Image>,
+    /// Where finished pictures go for us to read. Made with the first one.
+    read: Option<Buffer>,
 }
 
 /// The renderer. It draws a [`Frame`] in a window, or into memory.
@@ -157,10 +159,33 @@ impl Gfx {
 
     /// Draws one frame and returns it as RGBA8, row by row from the top. Only for a `Gfx` without a window.
     pub fn picture(&mut self, frame: &mut Frame) -> R<Vec<u8>> {
+        self.picture_with(frame, <[u8]>::to_vec)
+    }
+
+    /// The same as [`Gfx::picture`], but hands the pixels to `work` instead of copying them. That is faster for many
+    /// large pictures, such as those of a video.
+    ///
+    /// ```no_run
+    /// # use hotn::prelude::*;
+    /// # fn save(gfx: &mut Gfx, frame: &mut Frame, video: &mut impl std::io::Write) -> Result<(), String> {
+    /// gfx.picture_with(frame, |rgba| video.write_all(rgba))?.map_err(|e| e.to_string())
+    /// # }
+    /// ```
+    pub fn picture_with<T>(&mut self, frame: &mut Frame, work: impl FnOnce(&[u8]) -> T) -> R<T> {
         if self.window.is_some() {
             return Err("a picture can only be returned without a window".into());
         }
-        self.draw(frame, true)?.ok_or_else(|| "no picture".into())
+        if !self.render(frame, true)? {
+            return Err("no picture".into());
+        }
+        self.pixels().map(work).ok_or_else(|| "no picture".into())
+    }
+
+    /// The last picture that was drawn to be read.
+    fn pixels(&self) -> Option<&[u8]> {
+        let e = self.sized.extent;
+        // The buffer is as large as the picture, and the graphics card is done with it when `render` returns.
+        self.sized.read.as_ref().map(|b| unsafe { std::slice::from_raw_parts(b.map, (e.width * e.height * 4) as usize) })
     }
 
     /// With all options. With `window` it draws there, and the window has to outlive the `Gfx`. Without, it draws
@@ -554,6 +579,9 @@ impl Gfx {
         for r in s.rendered {
             self.dev.destroy_semaphore(r, None);
         }
+        if let Some(b) = s.read {
+            self.free_buffer(b);
+        }
         for i in [s.color, s.depth, s.mirror_color, s.mirror_depth, s.offscreen].into_iter().flatten().chain(s.glow) {
             self.free_image(i);
         }
@@ -642,7 +670,7 @@ impl Gfx {
         self.sized = Sized {
             extent, small, scale, color: Some(color), depth: Some(depth), scene_fb,
             mirror_color: Some(mirror_color), mirror_depth: Some(mirror_depth), mirror_fb, glow, glow_fbs, tiny,
-            out_images, out_views, out_fbs, rendered, offscreen,
+            out_images, out_views, out_fbs, rendered, offscreen, read: None,
         };
         self.dirty = false;
         Ok(())
@@ -760,6 +788,11 @@ impl Gfx {
     /// Draws one frame. `capture` returns the finished picture as RGBA8, and works off screen only. There,
     /// [`Gfx::picture`] is easier.
     pub fn draw(&mut self, frame: &mut Frame, capture: bool) -> R<Option<Vec<u8>>> {
+        Ok(if self.render(frame, capture)? { self.pixels().map(<[u8]>::to_vec) } else { None })
+    }
+
+    /// Draws one frame. True if the picture is ready to be read.
+    fn render(&mut self, frame: &mut Frame, capture: bool) -> R<bool> {
         let post = frame.globals.own_filter().map_or(pipe::POST, |n| pipe::OWN + n);
         if post >= self.pipes.len() {
             return Err(crate::filter::missing(post - pipe::OWN, self.pipes.len() - pipe::OWN));
@@ -768,8 +801,13 @@ impl Gfx {
             if self.dirty || self.sized.extent.width == 0 {
                 self.make_sized()?;
                 if self.sized.extent.width == 0 {
-                    return Ok(None);
+                    return Ok(false);
                 }
+            }
+            let capture = capture && self.window.is_none();
+            if capture && self.sized.read.is_none() {
+                let e = self.sized.extent;
+                self.sized.read = Some(self.read_buffer((e.width * e.height * 4) as usize)?);
             }
             let f = &self.frames[self.frame_ix];
             self.dev.wait_for_fences(&[f.fence], true, u64::MAX).map_err(err("wait"))?;
@@ -782,7 +820,7 @@ impl Gfx {
                     }
                     Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                         self.dirty = true;
-                        return Ok(None);
+                        return Ok(false);
                     }
                     Err(e) => return Err(format!("next frame: {e}")),
                 }
@@ -890,22 +928,16 @@ impl Gfx {
             d.cmd_draw(cmd, 3, 1, 0, 0);
             d.cmd_end_render_pass(cmd);
 
-            let (w, h) = (s.extent.width, s.extent.height);
-            let bytes = (w * h * 4) as usize;
-            let read = if capture && self.window.is_none() {
-                let b = self.read_buffer(bytes)?;
+            if let (true, Some(b)) = (capture, &s.read) {
                 let region = vk::BufferImageCopy {
                     image_subresource: vk::ImageSubresourceLayers {
                         aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1,
                     },
-                    image_extent: vk::Extent3D { width: w, height: h, depth: 1 },
+                    image_extent: vk::Extent3D { width: s.extent.width, height: s.extent.height, depth: 1 },
                     ..Default::default()
                 };
                 self.dev.cmd_copy_image_to_buffer(cmd, s.out_images[0], vk::ImageLayout::TRANSFER_SRC_OPTIMAL, b.buf, &[region]);
-                Some(b)
-            } else {
-                None
-            };
+            }
             self.dev.end_command_buffer(cmd).map_err(err("record"))?;
 
             let cmds = [cmd];
@@ -925,14 +957,11 @@ impl Gfx {
                     Err(e) => return Err(format!("present: {e}")),
                 }
             }
-            let mut out = None;
-            if let Some(b) = read {
+            if capture {
                 self.dev.wait_for_fences(&[f.fence], true, u64::MAX).map_err(err("wait"))?;
-                out = Some(std::slice::from_raw_parts(b.map, bytes).to_vec());
-                self.free_buffer(b);
             }
             self.frame_ix = (self.frame_ix + 1) % FRAMES;
-            Ok(out)
+            Ok(capture)
         }
     }
 }

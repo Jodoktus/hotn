@@ -1,5 +1,6 @@
 //! A 5x7 pixel font made in code: A-Z, 0-9, common punctuation and Polish letters, drawn as capitals.
 use crate::gfx::TEX_SIZE as S;
+use std::sync::OnceLock;
 
 /// Texture layer that [`crate::mesh::Ui`] uses for plain colour. It has to be all white.
 pub const WHITE: u32 = 0;
@@ -70,6 +71,16 @@ pub fn glyph(c: char) -> Option<(usize, usize)> {
     }
     let i = LETTERS.iter().position(|l| l.0 == c).or_else(|| LETTERS.iter().position(|l| l.0 == '?'))?;
     Some((i % GLYPH_COLS * GLYPH_W, i / GLYPH_COLS * GLYPH_H))
+}
+
+/// The same as `glyph` for the characters up to Polish, as the left and top edge in a texture that goes from 0 to 1.
+pub(crate) fn corners() -> &'static [Option<(f32, f32)>; 0x180] {
+    static ALL: OnceLock<[Option<(f32, f32)>; 0x180]> = OnceLock::new();
+    ALL.get_or_init(|| std::array::from_fn(|c| char::from_u32(c as u32).and_then(corner)))
+}
+
+pub(crate) fn corner(c: char) -> Option<(f32, f32)> {
+    glyph(c).map(|(u, v)| (u as f32 / S as f32, v as f32 / S as f32))
 }
 
 fn halo() -> Vec<u8> {

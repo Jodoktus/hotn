@@ -1,6 +1,7 @@
 //! Builds small meshes on the CPU: boxes, turned shapes, sprites, text.
 use crate::{font, gfx::*};
 use glam::{Mat4, Vec2, Vec3, Vec4};
+use std::sync::OnceLock;
 
 /// Light at one place, used to shade things that are not part of the map.
 ///
@@ -97,26 +98,20 @@ impl<'a> Builder<'a> {
 
     /// A ball. The texture goes around it twice, so stripes and checks show how it rolls.
     pub fn sphere(&mut self, m: &Mat4, radius: f32, tex: u32, tint: Vec3) {
-        const RINGS: usize = 7;
-        const SIDES: usize = 12;
-        use std::f32::consts::{PI, TAU};
-        let at = |ring: usize, side: usize| {
-            let (up, around) = ((ring as f32 / RINGS as f32 - 0.5) * PI, side as f32 / SIDES as f32 * TAU);
-            Vec3::new(up.cos() * around.sin(), up.sin(), up.cos() * around.cos()) * radius
-        };
+        let points = unit_ball().map(|ring| ring.map(|p| m.transform_point3(p * radius)));
         let uv = |ring: usize, side: usize| Vec2::new(side as f32 / SIDES as f32 * 2.0, 1.0 - ring as f32 / RINGS as f32);
+        self.out.reserve((RINGS - 1) * SIDES * 6);
         for ring in 0..RINGS {
             for side in 0..SIDES {
-                let all = [(ring, side), (ring, side + 1), (ring + 1, side + 1), (ring + 1, side)];
+                let (low, high) = (&points[ring], &points[ring + 1]);
+                let p = [low[side], low[side + 1], high[side + 1], high[side]];
+                let uv = [uv(ring, side), uv(ring, side + 1), uv(ring + 1, side + 1), uv(ring + 1, side)];
                 // At the poles, one side has no length.
-                let used: &[usize] = match ring {
-                    0 => &[0, 2, 3],
-                    _ if ring == RINGS - 1 => &[0, 1, 2],
-                    _ => &[0, 1, 2, 3],
-                };
-                let points: Vec<Vec3> = used.iter().map(|i| at(all[*i].0, all[*i].1)).collect();
-                let uvs: Vec<Vec2> = used.iter().map(|i| uv(all[*i].0, all[*i].1)).collect();
-                self.face(m, &points, &uvs, tex, tint);
+                match ring {
+                    0 => self.flat(&[p[0], p[2], p[3]], &[uv[0], uv[2], uv[3]], tex, tint),
+                    _ if ring == RINGS - 1 => self.flat(&[p[0], p[1], p[2]], &[uv[0], uv[1], uv[2]], tex, tint),
+                    _ => self.flat(&p, &uv, tex, tint),
+                }
             }
         }
     }
@@ -129,13 +124,35 @@ impl<'a> Builder<'a> {
     /// A flat shape. The points go counter-clockwise as seen from the front, each with its place in the texture.
     /// `m` moves and turns them.
     pub fn face(&mut self, m: &Mat4, pts: &[Vec3], uvs: &[Vec2], tex: u32, tint: Vec3) {
-        let w: Vec<Vec3> = pts.iter().map(|p| m.transform_point3(*p)).collect();
-        let n = (w[1] - w[0]).cross(w[2] - w[0]).normalize_or_zero();
-        let c = self.light.at(n) * tint;
-        for i in 1..w.len() - 1 {
-            for k in [0, i, i + 1] {
-                self.out.push(Vertex { pos: w[k].into(), uv: uvs[k].into(), tex: tex | self.flags, color: [c.x, c.y, c.z, 1.0] });
-            }
+        let at = |i: usize| m.transform_point3(pts[i]);
+        let first = [at(0), at(1), at(2)];
+        let color = self.shade(first, tint);
+        let corner = |p: Vec3, i: usize| Vertex { pos: p.into(), uv: uvs[i].into(), tex: tex | self.flags, color };
+        let start = corner(first[0], 0);
+        let mut last = corner(first[1], 1);
+        self.out.reserve((pts.len() - 2) * 3);
+        for i in 2..pts.len() {
+            let next = corner(at(i), i);
+            self.out.extend_from_slice(&[start, last, next]);
+            last = next;
+        }
+    }
+
+    /// The colour of a flat shape that starts with these corners.
+    #[inline]
+    fn shade(&self, [a, b, c]: [Vec3; 3], tint: Vec3) -> [f32; 4] {
+        (self.light.at((b - a).cross(c - a).normalize_or_zero()) * tint).extend(1.0).into()
+    }
+
+    /// A triangle or a square whose corners are in place already.
+    #[inline]
+    fn flat<const N: usize>(&mut self, pts: &[Vec3; N], uvs: &[Vec2; N], tex: u32, tint: Vec3) {
+        let (tex, color) = (tex | self.flags, self.shade([pts[0], pts[1], pts[2]], tint));
+        let v: [Vertex; N] = std::array::from_fn(|i| Vertex { pos: pts[i].into(), uv: uvs[i].into(), tex, color });
+        if N == 3 {
+            self.out.extend_from_slice(&v);
+        } else {
+            self.out.extend_from_slice(&[v[0], v[1], v[2], v[0], v[2], v[3]]);
         }
     }
 
@@ -147,51 +164,77 @@ impl<'a> Builder<'a> {
     /// A box whose far (-Z) end is scaled by `end`.
     pub fn taper(&mut self, m: &Mat4, c: Vec3, size: Vec3, end: Vec2, tex: u32, tint: Vec3) {
         let h = size * 0.5;
-        let p = |x: f32, y: f32, z: f32| {
+        // Bits 0, 1 and 2 of the index choose x, y and z.
+        let p: [Vec3; 8] = std::array::from_fn(|i| {
+            let [x, y, z] = [1, 2, 4].map(|bit| if i & bit != 0 { 1.0 } else { -1.0 });
             let e = if z < 0.0 { end } else { Vec2::ONE };
-            c + Vec3::new(x * h.x * e.x, y * h.y * e.y, z * h.z)
-        };
-        let faces: [([Vec3; 4], f32, f32); 6] = [
-            ([p(-1., -1., 1.), p(1., -1., 1.), p(1., 1., 1.), p(-1., 1., 1.)], size.x, size.y),
-            ([p(1., -1., -1.), p(-1., -1., -1.), p(-1., 1., -1.), p(1., 1., -1.)], size.x, size.y),
-            ([p(1., -1., 1.), p(1., -1., -1.), p(1., 1., -1.), p(1., 1., 1.)], size.z, size.y),
-            ([p(-1., -1., -1.), p(-1., -1., 1.), p(-1., 1., 1.), p(-1., 1., -1.)], size.z, size.y),
-            ([p(-1., 1., 1.), p(1., 1., 1.), p(1., 1., -1.), p(-1., 1., -1.)], size.x, size.z),
-            ([p(-1., -1., -1.), p(1., -1., -1.), p(1., -1., 1.), p(-1., -1., 1.)], size.x, size.z),
+            m.transform_point3(c + Vec3::new(x * h.x * e.x, y * h.y * e.y, z * h.z))
+        });
+        let faces = [
+            ([4, 5, 7, 6], size.x, size.y),
+            ([1, 0, 2, 3], size.x, size.y),
+            ([5, 1, 3, 7], size.z, size.y),
+            ([0, 4, 6, 2], size.z, size.y),
+            ([6, 7, 3, 2], size.x, size.z),
+            ([0, 1, 5, 4], size.x, size.z),
         ];
         let d = self.density;
+        self.out.reserve(36);
         for (f, u, v) in faces {
             let (u, v) = (u * d, v * d);
-            self.face(m, &f, &[Vec2::new(0., v), Vec2::new(u, v), Vec2::new(u, 0.), Vec2::ZERO], tex, tint);
+            self.flat(&f.map(|i| p[i]), &[Vec2::new(0., v), Vec2::new(u, v), Vec2::new(u, 0.), Vec2::ZERO], tex, tint);
         }
     }
 
     /// A shape turned around the Z axis. `profile` lists (z, radius) from front (-Z) to back.
     pub fn turned(&mut self, m: &Mat4, center: Vec2, profile: &[(f32, f32)], sides: usize, tex: u32, tint: Vec3) {
-        let ring = |i: usize, z: f32, r: f32| {
+        let around: Vec<(f32, f32)> = (0..=sides).map(|i| {
             let a = (i as f32 + 0.5) / sides as f32 * std::f32::consts::TAU;
-            Vec3::new(center.x + a.cos() * r, center.y + a.sin() * r, z)
+            (a.cos(), a.sin())
+        }).collect();
+        let ring = |(z, r): (f32, f32), out: &mut Vec<Vec3>| {
+            out.clear();
+            out.extend(around.iter().map(|(x, y)| m.transform_point3(Vec3::new(center.x + x * r, center.y + y * r, z))));
         };
         let d = self.density;
+        let (mut front, mut back) = (vec![], vec![]);
+        if let Some(first) = profile.first() {
+            ring(*first, &mut back);
+        }
         for w in profile.windows(2) {
             let ((z0, r0), (z1, r1)) = (w[0], w[1]);
+            std::mem::swap(&mut front, &mut back);
+            ring(w[1], &mut back);
+            self.out.reserve(sides * 6);
             for i in 0..sides {
-                let (a, b) = (ring(i, z0, r0), ring(i + 1, z0, r0));
-                let (c, e) = (ring(i + 1, z1, r1), ring(i, z1, r1));
+                let [a, b, c, e] = [front[i], front[i + 1], back[i + 1], back[i]];
                 let (u0, u1) = (i as f32 * 0.02 * d, (i + 1) as f32 * 0.02 * d);
                 let (v0, v1) = (z0 * d, z1 * d);
-                let quad = [a, b, c, e];
                 let uv = [Vec2::new(u0, v0), Vec2::new(u1, v0), Vec2::new(u1, v1), Vec2::new(u0, v1)];
                 if r0 < 1e-5 {
-                    self.face(m, &[a, c, e], &[uv[0], uv[2], uv[3]], tex, tint);
+                    self.flat(&[a, c, e], &[uv[0], uv[2], uv[3]], tex, tint);
                 } else if r1 < 1e-5 {
-                    self.face(m, &[a, b, e], &[uv[0], uv[1], uv[3]], tex, tint);
+                    self.flat(&[a, b, e], &[uv[0], uv[1], uv[3]], tex, tint);
                 } else {
-                    self.face(m, &quad, &uv, tex, tint);
+                    self.flat(&[a, b, c, e], &uv, tex, tint);
                 }
             }
         }
     }
+}
+
+/// How finely [`Builder::sphere`] is cut.
+const RINGS: usize = 7;
+const SIDES: usize = 12;
+
+/// The corners of a ball with a radius of one, ring by ring from the bottom.
+fn unit_ball() -> &'static [[Vec3; SIDES + 1]; RINGS + 1] {
+    static BALL: OnceLock<[[Vec3; SIDES + 1]; RINGS + 1]> = OnceLock::new();
+    BALL.get_or_init(|| std::array::from_fn(|ring| std::array::from_fn(|side| {
+        use std::f32::consts::{PI, TAU};
+        let (up, around) = ((ring as f32 / RINGS as f32 - 0.5) * PI, side as f32 / SIDES as f32 * TAU);
+        Vec3::new(up.cos() * around.sin(), up.sin(), up.cos() * around.cos())
+    })))
 }
 
 /// A square that faces the camera. `spin` turns it in the picture plane.
@@ -199,18 +242,16 @@ pub fn sprite(out: &mut Vec<Vertex>, right: Vec3, up: Vec3, pos: Vec3, half: f32
     let (s, c) = spin.sin_cos();
     let (r, u) = ((right * c + up * s) * half, (up * c - right * s) * half);
     let q = [(pos - r - u, [0., 1.]), (pos + r - u, [1., 1.]), (pos + r + u, [1., 0.]), (pos - r + u, [0., 0.])];
-    for k in [0, 1, 2, 0, 2, 3] {
-        out.push(Vertex { pos: q[k].0.into(), uv: q[k].1, tex, color: color.into() });
-    }
+    let v = q.map(|(pos, uv)| Vertex { pos: pos.into(), uv, tex, color: color.into() });
+    out.extend_from_slice(&[v[0], v[1], v[2], v[0], v[2], v[3]]);
 }
 
 /// A flat strip between two points that turns to face the camera.
 pub fn beam(out: &mut Vec<Vertex>, eye: Vec3, a: Vec3, b: Vec3, half: f32, tex: u32, color: Vec4) {
     let side = (b - a).cross(eye - a).normalize_or_zero() * half;
     let q = [(a - side, [0.5, 0.]), (b - side, [0.5, 0.]), (b + side, [0.5, 1.]), (a + side, [0.5, 1.])];
-    for k in [0, 1, 2, 0, 2, 3] {
-        out.push(Vertex { pos: q[k].0.into(), uv: q[k].1, tex, color: color.into() });
-    }
+    let v = q.map(|(pos, uv)| Vertex { pos: pos.into(), uv, tex, color: color.into() });
+    out.extend_from_slice(&[v[0], v[1], v[2], v[0], v[2], v[3]]);
 }
 
 /// The visible beam of a spotlight in dusty air, for `Frame::add`. `angle` is from the middle to the edge, in
@@ -222,24 +263,30 @@ pub fn cone(out: &mut Vec<Vertex>, eye: Vec3, tip: Vec3, dir: Vec3, length: f32,
     let dir = dir.normalize();
     let (right, up) = dir.any_orthonormal_pair();
     let (sin, cos) = angle.sin_cos();
-    let corner = |ring: usize, side: usize| {
-        let along = ring as f32 / RINGS as f32;
+    let sides: [Vec3; SIDES + 1] = std::array::from_fn(|side| {
         let (s, c) = (side as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
-        let out = right * c + up * s;
+        right * c + up * s
+    });
+    let corner = |ring: usize, out: Vec3| {
+        let along = ring as f32 / RINGS as f32;
         let p = tip + (dir * cos + out * sin) * (along * length / cos);
         // Edge on, the beam has no depth to look through.
         let deep = (out * cos - dir * sin).dot((eye - p).normalize_or_zero()).abs();
         let c = color * Vec4::new(1.0, 1.0, 1.0, deep * deep * (1.0 - along) * (1.0 - along));
         Vertex { pos: p.into(), uv: [0.1; 2], tex, color: c.into() }
     };
+    out.reserve((RINGS * 2 - 1) * SIDES * 3);
+    let mut near = sides.map(|s| corner(0, s));
     for ring in 0..RINGS {
+        let far = sides.map(|s| corner(ring + 1, s));
         for side in 0..SIDES {
-            let q = [corner(ring, side), corner(ring + 1, side), corner(ring + 1, side + 1), corner(ring, side + 1)];
-            out.extend([q[0], q[1], q[2]]);
+            let q = [near[side], far[side], far[side + 1], near[side + 1]];
+            out.extend_from_slice(&q[..3]);
             if ring > 0 {
-                out.extend([q[0], q[2], q[3]]);
+                out.extend_from_slice(&[q[0], q[2], q[3]]);
             }
         }
+        near = far;
     }
 }
 
@@ -264,10 +311,8 @@ impl Ui<'_> {
     #[allow(clippy::too_many_arguments)]
     pub fn quad(&mut self, x: f32, y: f32, w: f32, h: f32, tex: u32, uv: [f32; 4], color: Rgba) {
         let q = [([x, y], [uv[0], uv[1]]), ([x, y + h], [uv[0], uv[3]]), ([x + w, y + h], [uv[2], uv[3]]), ([x + w, y], [uv[2], uv[1]])];
-        for k in [0, 1, 2, 0, 2, 3] {
-            let (p, uv) = q[k];
-            self.out.push(Vertex { pos: [p[0], p[1], 0.0], uv, tex: tex | UI, color });
-        }
+        let v = q.map(|(p, uv)| Vertex { pos: [p[0], p[1], 0.0], uv, tex: tex | UI, color });
+        self.out.extend_from_slice(&[v[0], v[1], v[2], v[0], v[2], v[3]]);
     }
 
     /// A filled box.
@@ -292,9 +337,10 @@ impl Ui<'_> {
     pub fn text(&mut self, x: f32, y: f32, scale: f32, color: Rgba, s: &str) {
         let (gw, gh, t) = (font::GLYPH_W as f32, font::GLYPH_H as f32, TEX_SIZE as f32);
         let (mut x, y) = (x.round(), y.round());
+        self.out.reserve(s.len() * 6);
+        let known = font::corners();
         for c in s.chars() {
-            if let Some((u, v)) = font::glyph(c) {
-                let (u, v) = (u as f32 / t, v as f32 / t);
+            if let Some((u, v)) = known.get(c as usize).copied().unwrap_or_else(|| font::corner(c)) {
                 self.quad(x, y, gw * scale, gh * scale, font::FONT, [u, v, u + gw / t, v + gh / t], color);
             }
             x += gw * scale;

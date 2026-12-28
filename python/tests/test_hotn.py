@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from array import array
 
 import hotn
 from hotn import WHITE, Body, Camera, Frame, Gfx, Level, Light, Liquid, Mat4, Shapes, World, texture
@@ -180,6 +181,21 @@ class Mistakes(unittest.TestCase):
             Gfx(64, 64).load_textures([b"short"])
         with self.assertRaises(ValueError):
             Gfx(0, 10)
+
+    def test_any_numbers_will_do(self):
+        class Point:
+            def __iter__(self):
+                return iter((1, 2, 3))
+
+        for point in [(1, 2, 3), [1.0, 2.0, 3.0], range(1, 4), (i for i in (1, 2, 3)), array("d", (1, 2, 3)), Point()]:
+            self.assertEqual(Mat4().point(point), (1, 2, 3))
+        for wrong in [(1, 2, 3, 4), [1, 2], array("f", (1, 2)), iter((1, 2, 3, 4))]:
+            with self.assertRaisesRegex(ValueError, "expected 3 numbers, not [24]"):
+                Mat4().point(wrong)
+        with self.assertRaises(TypeError):
+            Mat4().point(("a", 2, 3))
+        with self.assertRaisesRegex(ValueError, "3 or 4 numbers, not 2"):
+            Frame().sprite((0, 0, 0), 1, (1, 1))
 
     def test_painting_can_fail(self):
         def broken(x, y):

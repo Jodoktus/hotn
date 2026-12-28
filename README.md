@@ -64,6 +64,7 @@ For falling code that spells words, use `fly rain` instead, and `fly walk` for a
 | `cube` | Lights, a mirror and a shadow, in a window of its own instead of `hotn::app` |
 | `gallery -- pictures` | Saves all scenes as pictures in the folder `pictures` |
 | `bench` | Measures milliseconds per frame |
+| `api` | Measures the calls that fill a frame and move bodies |
 
 ## Use it
 
