@@ -3,6 +3,8 @@
 //! The engine hands out things that borrow from a frame, which JavaScript cannot do. So objects here are handles:
 //! `Shapes` and `Ui` share the frame they draw into, and `World` shares its bodies.
 #![cfg(target_arch = "wasm32")]
+mod sound;
+
 use engine::app::{key_named, App};
 use engine::filter::{self, Filter};
 use engine::gfx::TEX_SIZE;
@@ -1196,10 +1198,12 @@ struct Now {
 pub struct Context {
     now: Rc<Now>,
     core: Rc<RefCell<gfx::Frame>>,
+    mixer: engine::sound::Mixer,
     // Made once, so that frames leave little behind to clean up.
     gfx: JsValue,
     frame: JsValue,
     input: JsValue,
+    sound: JsValue,
 }
 
 #[wasm_bindgen]
@@ -1221,6 +1225,12 @@ impl Context {
         self.input.clone()
     }
 
+    /// Plays sounds and music.
+    #[wasm_bindgen(getter, unchecked_return_type = "Mixer")]
+    pub fn sound(&self) -> JsValue {
+        self.sound.clone()
+    }
+
     /// Seconds since the first frame.
     #[wasm_bindgen(getter)]
     pub fn time(&self) -> f32 {
@@ -1240,8 +1250,9 @@ impl Context {
         vec![w, h]
     }
 
-    /// Takes this frame from `camera`. Call it before glows, beams and liquids.
+    /// Takes this frame from `camera`, and hears from there, too. Call it before glows, beams and liquids.
     pub fn look(&self, camera: &Camera) {
+        self.mixer.listen(&camera.0);
         self.core.borrow_mut().look(&camera.0, self.now.size.get());
     }
 
@@ -1305,6 +1316,8 @@ pub fn run(start: JsValue, draw: JsValue, options: JsValue) -> Result<Promise, J
     // What your functions threw, to hand it on as it is.
     let thrown: Rc<RefCell<Option<JsValue>>> = Rc::default();
     let (first, later) = (thrown.clone(), thrown.clone());
+    let mixer = engine::sound::Mixer::new();
+    let same = mixer.clone();
     let begin = move |g: &mut gfx::Gfx| -> Result<Shell, String> {
         let waiting: Rc<RefCell<Waiting>> = Rc::default();
         let gfx = JsValue::from(Gfx { waiting: waiting.clone(), gpu_name: g.gpu_name.clone(), filters: Cell::new(0) });
@@ -1319,6 +1332,7 @@ pub fn run(start: JsValue, draw: JsValue, options: JsValue) -> Result<Promise, J
         let (now, frame, input): (Rc<Now>, Rc<RefCell<gfx::Frame>>, Rc<RefCell<app::Input>>) = Default::default();
         let context = Context {
             now: now.clone(), core: frame.clone(), gfx, frame: Frame(frame.clone()).into(), input: Input(input.clone()).into(),
+            sound: sound::Mixer(same.clone()).into(), mixer: same,
         };
         Ok(Shell { state, context: context.into(), now, frame, input, waiting })
     };
@@ -1355,6 +1369,6 @@ pub fn run(start: JsValue, draw: JsValue, options: JsValue) -> Result<Promise, J
             (None, Ok(())) => done.call0(&JsValue::NULL),
         };
     };
-    App::new("hotn").canvas(canvas).ended(ended).run(begin, every).map_err(|e| mistake(&e))?;
+    App::new("hotn").sound(&mixer).canvas(canvas).ended(ended).run(begin, every).map_err(|e| mistake(&e))?;
     Ok(promise)
 }

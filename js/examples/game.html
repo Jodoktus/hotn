@@ -15,8 +15,8 @@
 <canvas></canvas>
 <div id="message" role="status">Loading</div>
 <script type="module">
-// A small game to start from: walk, jump, throw balls, and fill a basin with water.
-import init, { run, Body, Camera, Level, Light, Liquid, Mat4, Shapes, Texture, World } from "./hotn.js";
+// A small game to start from: walk, jump, throw balls, and fill a basin with water, with sounds and a tune.
+import init, { run, Body, Camera, Level, Light, Liquid, Mat4, Shapes, Sound, Texture, Tune, World } from "./hotn.js";
 
 const message = document.getElementById("message");
 let light;
@@ -45,11 +45,23 @@ function start(gfx) {
   const world = new World(level);
   const me = world.add(Body.player([0, 0.1, 8]));
   const water = Liquid.water(world, [0, 0, -10], [10, 4, 0], 0.22);
-  return { tiles, world, me, water, balls: [], yaw: 0, pitch: 0 };
+
+  // Sounds are made once, and played often.
+  const sounds = {
+    step: Sound.step(), jump: Sound.jump(), land: Sound.land(), bounce: Sound.hit(),
+    throw: Sound.synth({ wave: "noise", pitch: 700, slide: 9, fade: 0.15, volume: 0.25 }),
+    // Letters are notes, and k, s and h are drums. Short parts repeat themselves.
+    tune: new Tune(132)
+      .part({ wave: "pulse", volume: 0.14 }, "a4 - c5 e | d - c b4 | c5 - a4 - | e - . . | f4 - a c5 | b4 - g - | a4 - - - | . . . .")
+      .part({ wave: "triangle", volume: 0.35 }, "a2 . a . | g . g . | f . f . | e . e . | d . d . | e . e . | a . a . | a . g .")
+      .part({ wave: "noise", volume: 0.08 }, "k h s h k k s h")
+      .sound(),
+  };
+  return { tiles, world, me, water, sounds, balls: [], yaw: 0, pitch: 0, stride: 0, music: true };
 }
 
 function draw(game, cx) {
-  const { input, frame } = cx, { world, me, water, balls } = game;
+  const { input, frame, sound } = cx, { world, me, water, sounds, balls } = game;
   if (input.mouseDown) {
     const [x, y] = input.mouseMoved;
     game.yaw -= x * 0.008;
@@ -59,7 +71,14 @@ function draw(game, cx) {
   // Walk and jump.
   const [side, ahead] = input.wasd, s = Math.sin(game.yaw), c = Math.cos(game.yaw);
   me.walk([(c * side + s * ahead) * 4, 0, (s * side - c * ahead) * 4]);
-  if (input.pressed("space")) me.jump(1.1);
+  if (input.pressed("space") && me.jump(1.1)) sound.play(sounds.jump);
+  if (me.grounded) {
+    game.stride -= Math.hypot(side, ahead) * 4 * cx.seconds;
+    if (game.stride < 0) {
+      game.stride += 1.9;
+      sound.play(sounds.step, { volume: 0.7 });
+    }
+  }
 
   // Throw.
   const camera = Camera.turned(me.eye, game.yaw, game.pitch);
@@ -67,7 +86,10 @@ function draw(game, cx) {
     const { eye, ahead } = camera;
     const ball = Body.ball(eye.map((e, i) => e + ahead[i] * 0.7), 0.25);
     ball.speed = ahead.map(a => a * 12);
-    if (world.isFree(ball)) balls.push(world.add(ball));
+    if (world.isFree(ball)) {
+      balls.push(world.add(ball));
+      sound.play(sounds.throw);
+    }
   }
 
   cx.look(camera);
@@ -79,14 +101,26 @@ function draw(game, cx) {
   const shapes = frame.shapes(light);
   shapes.cube(Mat4.rotationY(cx.time), [0, 0.4, 0], [6, 0.3, 0.3], undefined, [0.9, 0.2, 0.2]);
   world.setMoving(frame);
+  // Whoever is stopped or turned around in one step has hit something.
+  const before = balls.map(ball => ball.speed), fell = !me.grounded && me.speed[1] < -2;
   world.step(cx.seconds);
+  if (fell && me.grounded) sound.play(sounds.land);
+  balls.forEach((ball, i) => {
+    const hard = Math.hypot(...ball.speed.map((v, axis) => v - before[i][axis]));
+    if (hard > 1.5) sound.play(sounds.bounce, { place: ball.pos, volume: Math.min(hard / 10, 1), pitch: 0.8 + hard * 0.03 });
+  });
+
+  // It plays already most of the time, and then nothing happens.
+  if (input.pressed("m")) game.music = !game.music;
+  if (game.music) sound.music(sounds.tune, 0.5);
+  else sound.stopMusic(0.5);
 
   if (water.count < 900) water.pour([5, 2.5, -5], 0.3, [0, -2, 0], cx.seconds);
   water.step(cx.seconds, world);
   water.draw(frame, light);
 
   for (const ball of balls) shapes.ball(ball, game.tiles, [1.0, 0.7, 0.2]);
-  cx.ui().center(cx.size[1] - 20, 1, [1, 1, 1], "wasd to walk, space to jump, drag to look, f to throw");
+  cx.ui().center(cx.size[1] - 20, 1, [1, 1, 1], "wasd to walk, space to jump, drag to look, f to throw, m for music");
 }
 
 try {

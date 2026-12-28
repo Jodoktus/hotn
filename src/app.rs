@@ -22,6 +22,7 @@
 use crate::camera::Camera;
 use crate::gfx::{Frame, Gfx};
 use crate::mesh::Ui;
+use crate::sound::Mixer;
 use glam::Vec2;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -91,6 +92,7 @@ pub struct App {
     size: (u32, u32),
     vsync: bool,
     validate: bool,
+    sound: Mixer,
     #[cfg(target_arch = "wasm32")]
     canvas: Option<web_sys::HtmlCanvasElement>,
     #[cfg(target_arch = "wasm32")]
@@ -112,7 +114,7 @@ impl App {
     /// A window of 1280 by 720 that waits for the screen.
     pub fn new(title: &str) -> App {
         App {
-            title: title.into(), size: (1280, 720), vsync: true, validate: false,
+            title: title.into(), size: (1280, 720), vsync: true, validate: false, sound: Mixer::new(),
             #[cfg(target_arch = "wasm32")]
             canvas: None,
             #[cfg(target_arch = "wasm32")]
@@ -133,6 +135,11 @@ impl App {
     /// Lets Vulkan's validation layer check every call, if it is installed. Slow, and off by default.
     pub fn validate(self, on: bool) -> App {
         App { validate: on, ..self }
+    }
+
+    /// Uses this mixer as [`Context::sound`], so that you can keep a copy of it for other places.
+    pub fn sound(self, mixer: &Mixer) -> App {
+        App { sound: mixer.clone(), ..self }
     }
 
     /// Draws on this canvas instead of a new one at the end of the page. The page has to give it a size in CSS.
@@ -177,7 +184,10 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             el.set_control_flow(ControlFlow::Poll);
-            el.run_app(&mut shell).map_err(|e| e.to_string())?;
+            let ran = el.run_app(&mut shell);
+            // Someone may have kept a copy of the mixer.
+            shell.app.sound.stop_all(0.0);
+            ran.map_err(|e| e.to_string())?;
             shell.error.map_or(Ok(()), Err)
         }
     }
@@ -191,6 +201,8 @@ pub struct Context<'a> {
     pub frame: &'a mut Frame,
     /// Keys and mouse.
     pub input: &'a Input,
+    /// Plays sounds and music. The speakers open with the first one.
+    pub sound: &'a Mixer,
     /// Seconds since the first frame.
     pub time: f32,
     /// Seconds since the last frame, at most 0.1. Multiply speeds by it.
@@ -204,8 +216,9 @@ impl Context<'_> {
         self.gfx.small_size()
     }
 
-    /// Draws this frame from `camera`.
+    /// Draws this frame from `camera`, and hears from there, too.
     pub fn look(&mut self, camera: &Camera) {
+        self.sound.listen(camera);
         self.frame.look(camera, self.gfx.small_size());
     }
 
@@ -399,9 +412,10 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
         if size.0 >= 2.0 && size.1 >= 2.0 {
             let time = now.duration_since(self.begun).as_secs_f32();
             self.frame.globals.set_time(time);
-            (self.draw)(state, &mut Context { gfx, frame: &mut self.frame, input: &self.input, time, seconds, quit: &mut quit });
+            (self.draw)(state, &mut Context { gfx, frame: &mut self.frame, input: &self.input, sound: &self.app.sound, time, seconds, quit: &mut quit });
             self.input.next();
         }
+        self.app.sound.update(seconds);
         gfx.draw(&mut self.frame, false)?;
         Ok(!quit)
     }

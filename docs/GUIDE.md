@@ -16,6 +16,7 @@ How to feed hotn, in detail. For a first look, see the [README](../README.md); f
 - [Infection and ruin](#infection-and-ruin)
 - [Collision](#collision)
 - [Liquids](#liquids)
+- [Sound](#sound)
 - [In a browser](#in-a-browser)
 - [Source files](#source-files)
 
@@ -389,6 +390,82 @@ fn every_frame(water: &mut Liquid, world: &mut World, frame: &mut Frame, seconds
 - It knows the level, not what moves. Lifts and doors go through it, bodies push it aside.
 - `height` tells how high it stands somewhere, and `splash` pushes it away from a point.
 
+## Sound
+
+`cx.sound` plays sounds. Make them once, at the start, and play them as often as you like:
+
+```rust,no_run
+use hotn::prelude::*;
+
+struct Sounds {
+    coin: Sound,
+    zap: Sound,
+    door: Sound,
+    tune: Sound,
+}
+
+fn start() -> Result<Sounds, String> {
+    Ok(Sounds {
+        // Ready-made: jump, step, land, hit, coin, power_up, laser, explosion, splash and click.
+        coin: Sound::coin(),
+        // Made from a few numbers.
+        zap: Synth { wave: Wave::Saw, pitch: 1200.0, slide: -9.0, fade: 0.3, ..Synth::default() }.sound(),
+        // From a file.
+        door: Sound::from_wav(&std::fs::read("door.wav").map_err(|e| e.to_string())?)?,
+        // Written down in letters.
+        tune: Tune::new(120.0)
+            .part(Wave::Square, "c5 - e g | a - g .")?
+            .part(Synth { wave: Wave::Triangle, volume: 0.5, ..Synth::default() }, "c3 . g . | f . c .")?
+            .part(Wave::Noise, "k h s h")?
+            .sound(),
+    })
+}
+
+fn every_frame(sounds: &Sounds, cx: &mut Context, found: bool, robot: Vec3) {
+    cx.sound.music(&sounds.tune, 1.0); // nothing happens if it plays already
+    if found {
+        cx.sound.play(&sounds.coin);
+    }
+    if cx.input.clicked() {
+        cx.sound.play_at(&sounds.zap, robot); // quieter with distance, and from its side
+        cx.sound.play_with(&sounds.door, Play { volume: 0.5, pitch: 0.8, ..Play::default() });
+    }
+}
+```
+
+- In a `Tune`, everything between spaces is a step, and two steps are a beat. `c4`, `f#5` and `eb3` are notes, `c4+e+g` are
+  several, `-` holds a note, `.` is silence, and `k`, `s` and `h` are drums. Short parts repeat until the longest is over.
+- `play_with` returns a `Voice`. With `repeat: true` it goes on until `stop`, and `change` moves it or changes its pitch while
+  it plays, for engines and waterfalls.
+- `cx.look` puts the ears where the camera is.
+- `set_echo` makes a room, `set_muffled` puts you under water or behind a door, and `set_crushed` takes bits away until it sounds
+  like an old console. Unlike the effects for the picture, they stay until you change them.
+- `set_volume` and `set_music_volume` are for the settings of a game, and `pause` is for its menu.
+- There is room for 64 sounds at once. After that, the quietest one stops.
+- Browsers stay silent until someone clicks, taps or presses a key. Then the music begins, and what was played once before is left out.
+- Without speakers, a program goes on without sound. `cx.sound.problem()` says why.
+- On Linux it plays through ALSA, which PipeWire and PulseAudio also listen to. Where programs cannot find `libasound.so.2`, as on
+  NixOS, put the folder of `alsa-lib` into `LD_LIBRARY_PATH`.
+- WAV is the only kind of file it reads. For others, decode them with a crate of your choice and use `Sound::from_samples`.
+
+Without the app, make a `Mixer::new()`, and call `listen` and `update` in every frame. For the sound of a video,
+`Mixer::offscreen()` mixes into memory, frame by frame like `Gfx::offscreen`:
+
+```rust
+use hotn::prelude::*;
+
+fn soundtrack() -> Vec<u8> {
+    let mixer = Mixer::offscreen();
+    for frame in 0..300 {
+        if frame % 60 == 0 {
+            mixer.play(&Sound::hit());
+        }
+        mixer.update(1.0 / 60.0);
+    }
+    mixer.recording().to_wav()
+}
+```
+
 ## In a browser
 
 Programs that use `hotn::app` need no changes. This turns an example into one page that needs no server or other files, with
@@ -427,6 +504,9 @@ Without the app, `Gfx::for_canvas(canvas, (width, height)).await` takes the plac
 | `src/mesh.rs` | `Level`, `Light`, and what builds triangles: `Builder` (boxes, balls, turned shapes), `sprite`, `beam`, `cone`, and `Ui` (rectangles, text) |
 | `src/collide.rs` | Keeps players and balls from passing through things |
 | `src/liquid.rs` | Water, slime and lava |
+| `src/sound.rs` | `Sound`, `Synth` and `Tune`: sounds from numbers, letters and files |
+| `src/mixer.rs` | `Mixer`, which plays them, with places, fades and effects |
+| `src/speaker.rs` | Brings that to the speakers |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |
 | `python` | The package for Python, made with pyo3 and maturin |
 | `js` | The package for JavaScript, made with wasm-bindgen |

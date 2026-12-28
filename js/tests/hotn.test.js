@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 const folder = pathToFileURL(resolve(process.env.HOTN ?? "target/js") + "/");
 const hotn = await import(new URL("hotn.js", folder));
 await hotn.default({ module_or_path: await readFile(new URL("hotn_bg.wasm", folder)) });
-const { Body, Camera, Frame, Level, Light, Liquid, Mat4, Shapes, Texture, World } = hotn;
+const { Body, Camera, Frame, Level, Light, Liquid, Mat4, Mixer, Shapes, Sound, Texture, Tune, World } = hotn;
 
 const near = (a, b, by = 0.01) => assert.ok(Math.abs(a - b) < by, `${a} is not near ${b}`);
 
@@ -112,4 +112,45 @@ test("filters have names", () => {
   assert.throws(() => frame.setFilter("letters"), /no filter.*ascii/);
   assert.throws(() => frame.setFilter({}), /addFilter/);
   assert.throws(() => frame.setFilter("ascii", 1, 0, [1]), /4/);
+});
+
+test("sounds are mixed", () => {
+  const mixer = Mixer.offscreen(), flat = Sound.fromSamples(new Array(4800).fill(0.5), 1, 48000);
+  const voice = mixer.play(flat, { volume: 0.5 });
+  mixer.change(voice, { volume: 1 });
+  assert.ok(mixer.isPlaying(voice));
+  mixer.update(0.2);
+  assert.ok(!mixer.isPlaying(voice));
+  const heard = mixer.recording(), { samples } = heard;
+  assert.deepEqual([heard.channels, heard.rate, samples[4000], samples.at(-1)], [2, 48000, 0.5, 0]);
+  near(heard.seconds, 0.2, 0.001);
+  // From the right.
+  mixer.listen(new Camera([0, 0, 0], [0, 0, -1]));
+  mixer.playAt(flat, [2, 0, 0]);
+  mixer.update(0.05);
+  const [left, right] = mixer.recording().samples.slice(-2);
+  assert.ok(left < right * 0.7);
+  assert.equal(mixer.problem, undefined);
+});
+
+test("sounds from numbers, letters and files", () => {
+  const beep = Sound.synth({ wave: "saw", pitch: 900, slide: -3, fade: 0.4 });
+  near(beep.seconds, 0.4);
+  assert.ok(Sound.coin().plus(beep, 1).seconds > 1.3);
+  assert.equal(Sound.fromWav(beep.toWav()).samples.length, beep.samples.length);
+  const tune = new Tune(120).part("triangle", "c4 e g+b -").part({ wave: "noise", volume: 0.2 }, "k h");
+  assert.equal(tune.sound().seconds, 1);
+  assert.throws(() => Sound.synth({ wave: "sinus" }), /triangle/);
+  assert.throws(() => Sound.synth({ pich: 3 }), /no option.*pich/);
+  assert.throws(() => Sound.synth({ pitch: "high" }), /number/);
+  assert.throws(() => tune.part("sine", "c4 x"), /step 2/);
+  assert.throws(() => Sound.fromWav(new Uint8Array(3)), /WAV/);
+  assert.throws(() => Mixer.offscreen().play(beep, { place: [1, 2] }), /3 numbers/);
+});
+
+test("without a web page, sounds still end", () => {
+  const mixer = new Mixer(), voice = mixer.play(Sound.click());
+  assert.match(mixer.problem, /web page/);
+  mixer.update(1);
+  assert.ok(!mixer.isPlaying(voice));
 });

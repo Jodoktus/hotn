@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import hotn
-from hotn import WHITE, Body, Camera, Frame, Gfx, Level, Light, Liquid, Mat4, Shapes, World, texture
+from hotn import WHITE, Body, Camera, Frame, Gfx, Level, Light, Liquid, Mat4, Mixer, Shapes, Sound, Tune, World, texture
 
 
 def floor():
@@ -87,6 +87,37 @@ class Pictures(unittest.TestCase):
 
 
 class Things(unittest.TestCase):
+    def test_sounds_are_mixed(self):
+        mixer = Mixer.offscreen()
+        flat = Sound.from_samples([0.5] * 4800, rate=48000)
+        voice = mixer.play(flat, volume=0.5)
+        mixer.change(voice, volume=1)
+        self.assertTrue(mixer.is_playing(voice))
+        mixer.update(0.2)
+        self.assertFalse(mixer.is_playing(voice))
+        heard = mixer.recording()
+        self.assertEqual((heard.channels, heard.rate), (2, 48000))
+        self.assertAlmostEqual(heard.seconds, 0.2, places=4)
+        self.assertEqual((heard.samples[4000], heard.samples[-1]), (0.5, 0))
+        # From the right.
+        mixer.listen(Camera((0, 0, 0), (0, 0, -1)))
+        mixer.play_at(flat, (2, 0, 0))
+        mixer.update(0.05)
+        left, right = mixer.recording().samples[-2:]
+        self.assertLess(left, right * 0.7)
+        self.assertIsNone(mixer.problem)
+
+    def test_sounds_from_numbers_letters_and_files(self):
+        beep = Sound.synth("saw", pitch=900, slide=-3, fade=0.4)
+        self.assertAlmostEqual(beep.seconds, 0.4, places=2)
+        self.assertGreater(Sound.coin().plus(beep, after=1).seconds, 1.3)
+        again = Sound.from_wav(beep.to_wav())
+        self.assertEqual(len(again.samples), len(beep.samples))
+        tune = Tune(120).part("triangle", "c4 e g+b -").part("noise", "k h", volume=0.2)
+        self.assertEqual(tune.sound().seconds, 1)
+        for wrong in (lambda: Sound.synth("sinus"), lambda: tune.part("sine", "c4 x"), lambda: Sound.from_wav(b"MP3"), lambda: Sound.from_samples([1], 3)):
+            self.assertRaises(ValueError, wrong)
+
     def test_a_player_lands_and_jumps(self):
         world = World(floor())
         me = world.add(Body.player((0, 2, 0)))

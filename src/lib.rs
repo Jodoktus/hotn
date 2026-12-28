@@ -21,6 +21,7 @@
 //! | Use your own pictures as textures | [`texture`], [`Gfx::load_textures`](gfx::Gfx::load_textures) |
 //! | Keep things from passing through each other | [`collide`] |
 //! | Pour water, slime and lava | [`liquid`] |
+//! | Play sounds and music | [`sound`] |
 //! | Draw into a file, without a window | [`Gfx::offscreen`](gfx::Gfx) |
 //!
 //! `use hotn::prelude::*;` brings all of it in at once. The
@@ -30,6 +31,8 @@
 //!
 //! `window` is on by default and adds [`app`], which uses winit. Turn it off with `default-features = false` to bring
 //! your own window: anything that has a `raw_window_handle` works.
+//!
+//! `sound` is on by default, too, and lets [`sound::Mixer`] use the speakers. Without it, it only mixes into memory.
 #![warn(missing_docs)]
 
 #[cfg(feature = "window")]
@@ -42,6 +45,10 @@ pub mod font;
 pub mod gfx;
 pub mod liquid;
 pub mod mesh;
+mod mixer;
+pub mod sound;
+#[cfg(feature = "sound")]
+mod speaker;
 pub mod texture;
 #[cfg(not(target_arch = "wasm32"))]
 mod vulkan;
@@ -62,6 +69,7 @@ pub mod prelude {
     pub use crate::gfx::{Frame, Gfx, EMISSIVE, MIRROR, SKY, SOFT};
     pub use crate::liquid::Liquid;
     pub use crate::mesh::{Builder, Level, Light, Ui};
+    pub use crate::sound::{Mixer, Play, Sound, Synth, Tune, Voice, Wave};
     pub use crate::texture;
     pub use glam::{vec2, vec3, vec4, Mat4, Quat, Vec2, Vec3, Vec4};
 }
