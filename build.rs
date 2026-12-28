@@ -25,6 +25,11 @@ const WEB: &[(&str, usize, &str)] = &[
     ("i32(i.tex & LAYER_MASK))", 2, "i32(i.tex & LAYER_MASK), -0.4)"),
 ];
 
+/// Stands where a filter of your own would be.
+const NO_FILTER: &str = "
+fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32> { return color; }
+";
+
 fn main() {
     println!("cargo:rerun-if-changed=shaders");
     println!("cargo:rerun-if-changed=build.rs");
@@ -32,6 +37,7 @@ fn main() {
     for name in ["scene", "post"] {
         let path = format!("shaders/{name}.wgsl");
         let src = fs::read_to_string(&path).unwrap();
+        let src = if name == "post" { format!("{src}{NO_FILTER}") } else { src };
         let mut web = src.clone();
         if name == "scene" {
             for (from, times, to) in WEB {

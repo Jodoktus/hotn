@@ -3,7 +3,7 @@ members = ["python", "js"]
 
 # One version for the engine and both packages.
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 
 [package]
 name = "hotn"
@@ -21,6 +21,8 @@ exclude = ["/.github", "/docs/images", "/site", "/python", "/js"]
 [dependencies]
 raw-window-handle = "0.6"
 glam = "0.30"
+# Checks filters of your own and, for Vulkan, translates them. The build script and wgpu need it, too.
+naga = { version = "27", features = ["wgsl-in"] }
 winit = { version = "0.30", optional = true }
 web-time = { version = "1", optional = true }
 
@@ -35,6 +37,7 @@ targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ash = "0.38"
 ash-window = "0.13"
+naga = { version = "27", features = ["spv-out"] }
 
 # In browsers, where there is no Vulkan.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

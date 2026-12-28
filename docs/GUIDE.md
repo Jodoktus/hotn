@@ -228,6 +228,53 @@ fn old_television(frame: &mut Frame, hurt: f32) {
 
 There are also `set_tearing`, `set_roll`, `set_blocks` and `set_fade`. Fog is `set_fog`, and settled snow is `set_snow`.
 
+## Filters
+
+![The same fight as ASCII letters, comic dots, a blueprint, on an old handheld console, in pencil and through a heat camera](images/filters.png)
+
+A filter turns the finished picture into something else. Like the effects above, it holds for one frame:
+
+```rust
+use hotn::prelude::*;
+
+fn as_letters(frame: &mut Frame) {
+    frame.globals.set_filter(Filter::Ascii, 1.0); // 0.5 shows half of each
+    frame.globals.set_filter_size(8.0); // larger letters. Leave it out for the normal size
+}
+```
+
+There are `Ascii`, `Dots`, `Handheld`, `Tube`, `Blueprint`, `Pencil` and `Heat`. Text and the rest of the interface stay
+readable. The effects above come first, so `set_tint` in green makes green letters.
+
+For one of your own, write a function `effect` in WGSL, the shader language of browsers. It is called for every pixel of
+the screen, and says which colour goes there:
+
+```rust
+use hotn::prelude::*;
+
+const UNDER_WATER: &str = "
+fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32> {
+    let wave = sin(at.y * 0.1 + seconds() * 3.0) * values().x;
+    let seen = picture_at(at + vec2<f32>(wave, 0.0)) * vec3<f32>(0.5, 0.9, 1.0);
+    return mix(seen, color, interface_at(at));
+}";
+
+/// Once, at the start.
+fn begin(gfx: &mut Gfx) -> Result<Filter, String> {
+    gfx.add_filter(UNDER_WATER)
+}
+
+/// For each frame.
+fn draw(frame: &mut Frame, under_water: Filter) {
+    frame.globals.set_filter(under_water, 1.0);
+    frame.globals.set_filter_values([4.0, 0.0, 0.0, 0.0]); // how far it sways
+}
+```
+
+`at` is a place on the small picture, and `color` is what is there. `picture_at` gives you any other place. The
+documentation of `hotn::filter` lists all functions that are there for you. If the code has a mistake, `add_filter`
+returns an error that says in which line.
+
 ## Speed
 
 - The level mesh is tested in chunks of 64 triangles, in the order of its indices, and only chunks in view are
@@ -261,6 +308,7 @@ Most fields have a method that fills them in. This is what is in them, for the r
 | `post[1]` | Noise, roll, red edges, fade to black |
 | `post[2]` | Tint colour and amount |
 | `post[3]` | Only the second value is yours: brightness |
+| `look` | Set by `set_filter`, `set_filter_size` and `set_filter_values` |
 
 ## Infection and ruin
 

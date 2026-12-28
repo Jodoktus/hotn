@@ -1,5 +1,11 @@
 # Changes
 
+## 0.4.0
+
+- `Globals::set_filter` turns the picture into ASCII letters, comic dots, a blueprint and more. `Gfx::add_filter` adds
+  filters of your own, written in WGSL. Both are in the Python and JavaScript packages, too.
+- `Globals` has a new field, `look`. If you fill in `Globals` without `Default`, set it to zeros.
+
 ## 0.3.1
 
 - The JavaScript package is on npm as `@jodoktus/hotn`. Nothing else changed.

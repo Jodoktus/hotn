@@ -16,6 +16,7 @@
 //! | Draw things that stand still | [`Level`](mesh::Level), [`Gfx::set_level`](gfx::Gfx::set_level) |
 //! | Put up lamps and spotlights | [`Frame::lamp`](gfx::Frame::lamp), [`Frame::spotlight`](gfx::Frame::spotlight) |
 //! | Have shadows, mirrors, fog, bloom, scanlines | [`Globals`](gfx::Globals) |
+//! | Turn the picture into letters, comic dots, or something of your own | [`filter`] |
 //! | Write text | [`Frame::overlay`](gfx::Frame::overlay), [`Ui`](mesh::Ui) |
 //! | Use your own pictures as textures | [`texture`], [`Gfx::load_textures`](gfx::Gfx::load_textures) |
 //! | Keep things from passing through each other | [`collide`] |
@@ -36,6 +37,7 @@ pub mod app;
 pub mod camera;
 pub mod collide;
 mod cull;
+pub mod filter;
 pub mod font;
 pub mod gfx;
 pub mod liquid;
@@ -55,6 +57,7 @@ pub mod prelude {
     pub use crate::app::{App, Context, Input, Key};
     pub use crate::camera::Camera;
     pub use crate::collide::{Body, World};
+    pub use crate::filter::Filter;
     pub use crate::font::{HALO, WHITE};
     pub use crate::gfx::{Frame, Gfx, EMISSIVE, MIRROR, SKY, SOFT};
     pub use crate::liquid::Liquid;

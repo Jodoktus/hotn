@@ -3,6 +3,7 @@
 //! The engine hands out things that borrow from a frame, which Python cannot do. So a `Shapes` or `Ui` here keeps
 //! the frame it draws into, and `World` copies its bodies in and out around each step.
 use engine::app::{key_named, App};
+use engine::filter::{self, Filter};
 use engine::gfx::TEX_SIZE;
 use engine::glam::{Mat4 as M4, Quat, Vec2, Vec3, Vec4};
 use engine::{app, camera, collide, font, gfx, liquid, mesh, texture};
@@ -25,6 +26,13 @@ impl<'a, 'py, const N: usize> FromPyObject<'a, 'py> for Numbers<N> {
         let n = all.len();
         all.try_into().map(Numbers).map_err(|_| PyValueError::new_err(format!("expected {N} numbers, not {n}")))
     }
+}
+
+/// A filter by its name, or one that `Gfx.add_filter` returned.
+#[derive(FromPyObject)]
+enum Which {
+    Named(String),
+    Own(u32),
 }
 
 type V2 = Numbers<2>;
@@ -485,6 +493,22 @@ impl Frame {
         self.0.globals.set_tint(color.v(), amount);
     }
 
+    #[pyo3(signature = (filter, strength=1.0, size=0.0, values=Numbers([0.0; 4])))]
+    fn set_filter(&mut self, filter: Which, strength: f32, size: f32, values: Numbers<4>) -> PyResult<()> {
+        let filter = match filter {
+            Which::Own(n) => Filter::Own(n),
+            Which::Named(name) => Filter::named(&name).ok_or_else(|| {
+                let names: Vec<_> = Filter::ALL.iter().map(|f| f.name()).collect();
+                PyValueError::new_err(format!("there is no filter {name:?}, only none, {}", names.join(", ")))
+            })?,
+        };
+        let g = &mut self.0.globals;
+        g.set_filter(filter, strength);
+        g.set_filter_size(size);
+        g.set_filter_values(values.0);
+        Ok(())
+    }
+
     fn set_brightness(&mut self, brightness: f32) {
         self.0.globals.set_brightness(brightness);
     }
@@ -559,6 +583,7 @@ impl Ui {
 #[derive(Default)]
 struct Waiting {
     textures: Option<Vec<Vec<u8>>>,
+    filters: Vec<String>,
     level: Option<Arc<mesh::Level>>,
 }
 
@@ -566,6 +591,9 @@ impl Waiting {
     fn load(self, gfx: &mut gfx::Gfx) -> Result<(), String> {
         if let Some(t) = self.textures {
             gfx.load_textures(&t)?;
+        }
+        for f in &self.filters {
+            gfx.add_filter(f)?;
         }
         self.level.map_or(Ok(()), |l| gfx.set_level(&l))
     }
@@ -585,6 +613,8 @@ struct Gfx {
     full: (u32, u32),
     #[pyo3(get)]
     gpu_name: String,
+    /// How many filters were added.
+    filters: u32,
 }
 
 impl Gfx {
@@ -604,7 +634,7 @@ impl Gfx {
             return Err(PyValueError::new_err("the picture is empty"));
         }
         let g = gfx::Gfx::offscreen((width, height)).map_err(wrong)?;
-        Ok(Gfx { size: g.small_size(), full: (width, height), gpu_name: g.gpu_name.clone(), inner: Renderer::Own(Box::new(g)) })
+        Ok(Gfx { size: g.small_size(), full: (width, height), gpu_name: g.gpu_name.clone(), inner: Renderer::Own(Box::new(g)), filters: 0 })
     }
 
     /// Width and height of the small picture, in pixels.
@@ -628,6 +658,21 @@ impl Gfx {
                 Ok(font::COUNT as u32)
             }
         }
+    }
+
+    fn add_filter(&mut self, code: String) -> PyResult<u32> {
+        match &mut self.inner {
+            Renderer::Own(g) => {
+                g.add_filter(&code).map_err(PyValueError::new_err)?;
+            }
+            Renderer::Window(w) => {
+                // It is added later, so mistakes have to be found now.
+                filter::check(&code).map_err(PyValueError::new_err)?;
+                w.filters.push(code);
+            }
+        }
+        self.filters += 1;
+        Ok(self.filters - 1)
     }
 
     fn set_level(&mut self, level: &Level) -> PyResult<()> {
@@ -1036,7 +1081,7 @@ fn run(py: Python, title: &str, start: Option<Py<PyAny>>, draw: Py<PyAny>, size:
             let go = || -> PyResult<Shell> {
                 let size = g.small_size();
                 let waiting = Renderer::Window(Waiting::default());
-                let gfx = Py::new(py, Gfx { inner: waiting, size, full: (0, 0), gpu_name: g.gpu_name.clone() })?;
+                let gfx = Py::new(py, Gfx { inner: waiting, size, full: (0, 0), gpu_name: g.gpu_name.clone(), filters: 0 })?;
                 let state = start.map_or_else(|| Ok(py.None()), |s| s.call1(py, (&gfx,)))?;
                 load(py, &gfx, g).map_err(wrong)?;
                 let (frame, input) = (Py::new(py, Frame::new())?, Py::new(py, Input(app::Input::default()))?);

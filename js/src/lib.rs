@@ -4,6 +4,7 @@
 //! `Shapes` and `Ui` share the frame they draw into, and `World` shares its bodies.
 #![cfg(target_arch = "wasm32")]
 use engine::app::{key_named, App};
+use engine::filter::{self, Filter};
 use engine::gfx::TEX_SIZE;
 use engine::glam::{Mat4 as M4, Quat, Vec2, Vec3, Vec4};
 use engine::{app, camera, collide, font, gfx, liquid, mesh, texture};
@@ -635,6 +636,30 @@ impl Frame {
         Ok(())
     }
 
+    /// Turns the picture into something else: "ascii", "dots", "handheld", "tube", "blueprint", "pencil", "heat", or what
+    /// `gfx.addFilter` returned. It has its full strength and normal size if you leave those out. `values` are four
+    /// numbers for a filter of your own.
+    #[wasm_bindgen(js_name = setFilter)]
+    pub fn set_filter(
+        &self, #[wasm_bindgen(unchecked_param_type = "string | number")] filter: &JsValue, strength: Option<f32>, size: Option<f32>,
+        #[wasm_bindgen(unchecked_param_type = "number[]")] values: Option<Vec<f32>>,
+    ) -> Res<()> {
+        let filter = match (filter.as_string(), filter.as_f64()) {
+            (Some(name), _) => Filter::named(&name).ok_or_else(|| {
+                let names: Vec<_> = Filter::ALL.iter().map(|f| f.name()).collect();
+                mistake(&format!("there is no filter {name:?}, only none, {}", names.join(", ")))
+            })?,
+            (_, Some(n)) => Filter::Own(n as u32),
+            _ => return Err(mistake("a filter is a name, or what gfx.addFilter returned")),
+        };
+        let values = nums::<4>(&values.unwrap_or(vec![0.0; 4]))?;
+        let g = &mut self.0.borrow_mut().globals;
+        g.set_filter(filter, strength.unwrap_or(1.0));
+        g.set_filter_size(size.unwrap_or(0.0));
+        g.set_filter_values(values);
+        Ok(())
+    }
+
     /// Empties everything. `run` does it for you.
     pub fn clear(&self) {
         self.0.borrow_mut().clear();
@@ -728,6 +753,7 @@ impl Ui {
 #[derive(Default)]
 struct Waiting {
     textures: Option<Vec<Vec<u8>>>,
+    filters: Vec<String>,
     level: Option<Rc<mesh::Level>>,
 }
 
@@ -736,6 +762,8 @@ struct Waiting {
 pub struct Gfx {
     waiting: Rc<RefCell<Waiting>>,
     gpu_name: String,
+    /// How many filters were added.
+    filters: Cell<u32>,
 }
 
 #[wasm_bindgen]
@@ -755,6 +783,16 @@ impl Gfx {
         }
         self.waiting.borrow_mut().textures = Some(all);
         Ok(font::COUNT as u32)
+    }
+
+    /// Adds a filter of your own, and returns what to give to `frame.setFilter`. It is WGSL code with a function
+    /// `fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32>`.
+    #[wasm_bindgen(js_name = addFilter)]
+    pub fn add_filter(&self, code: String) -> Res<u32> {
+        // It is added later, so mistakes have to be found now.
+        filter::check(&code).map_err(|e| mistake(&e))?;
+        self.waiting.borrow_mut().filters.push(code);
+        Ok(self.filters.replace(self.filters.get() + 1))
     }
 
     /// Replaces everything that stands still. Draw it with `frame.drawLevel()`.
@@ -1235,6 +1273,9 @@ fn load(waiting: &RefCell<Waiting>, gfx: &mut gfx::Gfx) -> Result<(), String> {
     if let Some(t) = w.textures {
         gfx.load_textures(&t)?;
     }
+    for f in &w.filters {
+        gfx.add_filter(f)?;
+    }
     w.level.map_or(Ok(()), |l| gfx.set_level(&l))
 }
 
@@ -1266,7 +1307,7 @@ pub fn run(start: JsValue, draw: JsValue, options: JsValue) -> Result<Promise, J
     let (first, later) = (thrown.clone(), thrown.clone());
     let begin = move |g: &mut gfx::Gfx| -> Result<Shell, String> {
         let waiting: Rc<RefCell<Waiting>> = Rc::default();
-        let gfx = JsValue::from(Gfx { waiting: waiting.clone(), gpu_name: g.gpu_name.clone() });
+        let gfx = JsValue::from(Gfx { waiting: waiting.clone(), gpu_name: g.gpu_name.clone(), filters: Cell::new(0) });
         let state = start.map_or(Ok(JsValue::UNDEFINED), |s| s.call1(&JsValue::NULL, &gfx)).map_err(|e| {
             *first.borrow_mut() = Some(e);
             String::new()

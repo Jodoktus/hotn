@@ -26,6 +26,8 @@ It is written in Rust, and you can use it from Rust, Python and JavaScript.
 ## What it does
 
 - **Old look:** big square pixels, 15-bit colour with dithering, scanlines, tearing and other screen damage
+- **Filters:** the picture as ASCII letters, comic dots, a blueprint, a pencil drawing and more, or through a few lines of
+  shader code of your own
 - **New light:** point lights, spotlights with visible beams, highlights, bloom and sun shadows
 - **Reflections:** a mirror plane for polished floors, water and puddles
 - **Weather and decay:** fog, settled snow, and levels that fall to ruin
@@ -45,7 +47,8 @@ cargo run --release --example fly
 ```
 
 This flies through the scenes above. WASD walks, Space jumps, dragging looks around, and a click or
-tap throws a ball. G switches between walking and flying, the number keys change the scene, and F hides the frame rate.
+tap throws a ball. G switches between walking and flying, the number keys change the scene, V goes
+through the filters, and F hides the frame rate.
 
 For the big one, start with `cargo run --release --example fly city`: a minute-long flight through a night city with a river,
 traffic, trains and an airship. Take over whenever you like, and press C to hand the camera back.

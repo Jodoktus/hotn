@@ -56,6 +56,12 @@ hotn.run("Hello", start, draw)
 | `game.py` | Walk, jump, throw balls, and a basin that fills with water |
 | `picture.py` | Saves a picture without opening a window |
 
+## Filters
+
+`cx.frame.set_filter("ascii")` turns the picture into letters. There are also `dots`, `handheld`, `tube`, `blueprint`,
+`pencil` and `heat`, and `gfx.add_filter(code)` adds your own. The [guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md#filters)
+says how to write one.
+
 ## Coming from the guide
 
 [The guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md) is written for Rust, but names and order are the same here.

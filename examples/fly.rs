@@ -6,9 +6,11 @@
 //! WASD to walk, Space to jump, Shift to go faster, drag to look around, click or tap to throw a ball. G
 //! switches between walking and flying, where E and Q go up and down. 1 to 9, 0, Tab or the arrows at the
 //! top change the scene. In some scenes the camera moves by itself until you take over, and C hands it back.
+//! V, or a tap on the name of the scene, goes through the filters: letters, comic dots, a blueprint and more.
 //! F hides or shows the frame rate. On a touch screen, drag on the left half to move.
 mod scenes;
 use glam::{Vec2, Vec3};
+use hotn::filter::Filter;
 use hotn::gfx::{Frame, Gfx};
 use hotn::mesh::Ui;
 use scenes::play::Game;
@@ -21,6 +23,18 @@ use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
+
+const KALEIDOSCOPE: &str = "
+fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32> {
+    let middle = picture_size() * 0.5;
+    let q = at - middle;
+    // Eight slices, and every other one is the wrong way round.
+    let slice = 6.2832 / 8.0;
+    let turn = atan2(q.y, q.x) / slice + seconds() * 0.05;
+    let angle = abs(fract(turn) - 0.5) * slice;
+    let seen = picture_at(middle + length(q) * vec2<f32>(cos(angle), sin(angle)));
+    return mix(seen, color, interface_at(at));
+}";
 
 /// The renderer, once it is ready. Browsers take a while.
 type Ready = Result<Gfx, String>;
@@ -89,6 +103,9 @@ struct Fly {
     last: Instant,
     rate: Rate,
     show_rate: bool,
+    filter: Filter,
+    /// Turns the picture into a kaleidoscope. The last filter that V gets to.
+    own: Filter,
     error: Option<String>,
 }
 
@@ -97,7 +114,8 @@ impl Fly {
         let mut f = Fly {
             gfx: None, window: None, proxy, scene: 0, loaded: false, game: None, eye: Vec3::ZERO, yaw: 0.0, pitch: 0.0, roll: 0.0,
             keys: HashSet::new(), mouse: Vec2::ZERO, dragging: false, dragged: 0.0, fingers: HashMap::new(), idle: true,
-            start: Instant::now(), flight: Instant::now(), last: Instant::now(), rate: Rate::default(), show_rate: true, error: None,
+            start: Instant::now(), flight: Instant::now(), last: Instant::now(), rate: Rate::default(), show_rate: true,
+            filter: Filter::None, own: Filter::None, error: None,
         };
         f.go_to(scene);
         f
@@ -165,7 +183,13 @@ impl Fly {
         }
     }
 
-    /// A click or tap. True if it hit one of the arrows at the top.
+    fn next_filter(&mut self) {
+        let all: Vec<Filter> = Filter::ALL.into_iter().chain([self.own, Filter::None]).collect();
+        let now = all.iter().position(|f| *f == self.filter).unwrap_or(0);
+        self.filter = all[(now + 1) % all.len()];
+    }
+
+    /// A click or tap. True if it hit one of the arrows at the top, or the name between them.
     fn press(&mut self, at: Vec2) -> bool {
         let size = self.extent();
         if at.y > size.y * 0.13 {
@@ -174,6 +198,10 @@ impl Fly {
         let away = at.x - size.x / 2.0;
         // The arrows are 50 of the small picture's 270 or so rows from the middle.
         let unit = size.y / 270.0;
+        if away.abs() < 25.0 * unit {
+            self.next_filter();
+            return true;
+        }
         if !(25.0 * unit..80.0 * unit).contains(&away.abs()) {
             return false;
         }
@@ -275,6 +303,10 @@ impl Fly {
         ui.center(10.0, 1.0, [1.0, 0.85, 0.5, 1.0], name);
         ui.label(w / 2.0 - 50.0, 10.0, 1.0, [1.0; 4], "<");
         ui.label(w / 2.0 + 45.0, 10.0, 1.0, [1.0; 4], ">");
+        if self.filter != Filter::None {
+            let name = if self.filter == self.own { "kaleidoscope" } else { self.filter.name() };
+            ui.center(22.0, 1.0, [0.6, 0.9, 1.0, 1.0], name);
+        }
         if let (true, Some([fps, slowest, work])) = (self.show_rate, self.rate.shown) {
             // Below the name where there is no room beside it.
             let y = if w > 300.0 { 10.0 } else { 26.0 };
@@ -309,8 +341,9 @@ impl Fly {
         if self.idle && w > 350.0 && (guide.is_none() || self.flight.elapsed().as_secs_f32() < 6.0) {
             let low = if fight { h - 48.0 } else { h };
             ui.center(low - 30.0, 1.0, [0.8, 0.8, 0.8, 1.0], "wasd to move, drag to look, click to throw a ball");
-            ui.center(low - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "space to jump, g to fly, 0-9 for the scene");
+            ui.center(low - 18.0, 1.0, [0.8, 0.8, 0.8, 1.0], "space to jump, g to fly, v for filters, 0-9 for the scene");
         }
+        s.frame.globals.set_filter(self.filter, 1.0);
         gfx.draw(&mut s.frame, false)?;
         self.rate.work += now.elapsed().as_secs_f32();
         Ok(())
@@ -319,6 +352,7 @@ impl Fly {
     fn begin(&mut self, ready: Ready) -> Result<(), String> {
         let mut gfx = ready?;
         gfx.set_textures(&scenes::textures())?;
+        self.own = gfx.add_filter(KALEIDOSCOPE)?;
         println!("{}", gfx.gpu_name);
         #[cfg(target_arch = "wasm32")]
         gfx.set_stretched(true);
@@ -415,6 +449,7 @@ impl ApplicationHandler<Ready> for Fly {
                             game.enter(eye, !game.flying);
                         }
                     }
+                    KeyCode::KeyV => self.next_filter(),
                     KeyCode::KeyF => self.show_rate = !self.show_rate,
                     _ => if let Some(i) = DIGITS.iter().position(|d| *d == key) {
                         self.go_to(i);

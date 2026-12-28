@@ -179,6 +179,9 @@ pub struct Globals {
     pub gloss: [f32; 4],
     /// Set by `set_bloom`.
     pub bloom: [f32; 4],
+    /// Which filter, its strength and its size, then four values for one of your own. `set_filter` and the methods
+    /// next to it fill them in.
+    pub look: [[f32; 4]; 2],
 }
 
 impl Globals {
@@ -352,6 +355,7 @@ impl Default for Globals {
             light_dir: [[0.0; 4]; MAX_LIGHTS],
             gloss: [0.0; 4],
             bloom: [0.0; 4],
+            look: [[0.0; 4]; 2],
         }
     }
 }

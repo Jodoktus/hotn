@@ -54,6 +54,8 @@ pub struct Gfx {
     across: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     post: wgpu::RenderPipeline,
+    /// Filters of your own.
+    own: Vec<wgpu::RenderPipeline>,
     uniforms: wgpu::Buffer,
     vertices: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -179,7 +181,7 @@ impl Gfx {
             dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &entries })
         }).collect();
 
-        let make = Maker::new(&dev, &layouts);
+        let make = Maker::new(&dev, &layouts, include_str!(concat!(env!("OUT_DIR"), "/post.web.wgsl")));
         let pipes = |of: usize, vs: &str, vs_level: &str, fs: &str| Pipes {
             level: make.scene(of, vs_level, Some(fs), Kind::Level),
             solid: make.scene(of, vs, Some(fs), Kind::Solid),
@@ -210,6 +212,7 @@ impl Gfx {
             across: make.post(ACROSS, "fs_across", COLOR),
             down: make.post(DOWN, "fs_down", COLOR),
             post: make.post(POST, "fs", format),
+            own: vec![],
             shadow: picture(&dev, (SHADOW_SIZE, SHADOW_SIZE), DEPTH, true),
             atlas: upload_textures(&dev, &queue, &layers),
             solid_layers: without_holes(&layers),
@@ -220,6 +223,15 @@ impl Gfx {
         gfx.bind();
         gfx.make_sized();
         Ok(gfx)
+    }
+
+    /// Adds a filter of your own, and returns what to give to [`Globals::set_filter`]. [`crate::filter`] says what
+    /// has to be in the code. The error says where a mistake is.
+    pub fn add_filter(&mut self, code: &str) -> R<crate::filter::Filter> {
+        crate::filter::check(code)?;
+        let make = Maker::new(&self.dev, &self.layouts, &crate::filter::whole(code));
+        self.own.push(make.post(POST, "fs", self.config.format));
+        Ok(crate::filter::Filter::Own(self.own.len() as u32 - 1))
     }
 
     /// Width and height of the small picture in pixels. Interface coordinates use this.
@@ -320,6 +332,10 @@ impl Gfx {
 
     /// Draws one frame. Reading the picture back is not possible here, so it always returns `None`.
     pub fn draw(&mut self, frame: &mut Frame, _capture: bool) -> R<Option<Vec<u8>>> {
+        let own = frame.globals.own_filter();
+        if let Some(n) = own.filter(|n| *n >= self.own.len()) {
+            return Err(crate::filter::missing(n, self.own.len()));
+        }
         if self.dirty {
             self.make_sized();
             if self.dirty {
@@ -430,7 +446,7 @@ impl Gfx {
             cover(&s.glow[1], &self.across, ACROSS);
             cover(&s.glow[0], &self.down, DOWN);
         }
-        cover(&screen, &self.post, POST);
+        cover(&screen, own.map_or(&self.post, |n| &self.own[n]), POST);
         self.queue.submit([enc.finish()]);
         out.present();
         Ok(None)
@@ -455,9 +471,9 @@ struct Maker<'a> {
 }
 
 impl Maker<'_> {
-    fn new<'a>(dev: &'a wgpu::Device, groups: &[wgpu::BindGroupLayout]) -> Maker<'a> {
-        let module = |label, code: &'static str| dev.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label), source: wgpu::ShaderSource::Wgsl(code.into()),
+    fn new<'a>(dev: &'a wgpu::Device, groups: &[wgpu::BindGroupLayout], post: &str) -> Maker<'a> {
+        let module = |label, code: &str| dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label), source: wgpu::ShaderSource::Wgsl(code.to_string().into()),
         });
         Maker {
             dev,
@@ -465,7 +481,7 @@ impl Maker<'_> {
                 label: None, bind_group_layouts: &[g], push_constant_ranges: &[],
             })).collect(),
             scene: module("scene", include_str!(concat!(env!("OUT_DIR"), "/scene.web.wgsl"))),
-            post: module("post", include_str!(concat!(env!("OUT_DIR"), "/post.web.wgsl"))),
+            post: module("post", post),
         }
     }
 

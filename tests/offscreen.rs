@@ -1,6 +1,7 @@
 //! Draws real frames without a window. Needs a Vulkan driver; a software one such as lavapipe
 //! (`mesa-vulkan-drivers` on Debian and Ubuntu) is enough.
 use glam::{Mat4, Vec3};
+use hotn::filter::Filter;
 use hotn::font;
 use hotn::gfx::{Frame, Gfx, LevelVertex, Vertex, EMISSIVE, MIRROR};
 use hotn::mesh::{Builder, Light, Ui};
@@ -346,4 +347,59 @@ fn liquids_let_something_through_and_lava_glows() {
     assert!(floor[0] > 150 && floor[2] < 20, "{floor:?}");
     assert!(water[2] > 60 && water[0] > 30 && water[0] < floor[0] - 40, "{water:?} on {floor:?}");
     assert!(lava[0] > 200 && lava[1] > 60 && lava[2] < 120, "{lava:?}");
+}
+
+/// A grey floor and a white label.
+fn labelled() -> Frame {
+    let mut f = floor(0);
+    Ui { out: &mut f.ui, w: 480.0, h: 270.0 }.rect(20.0, 20.0, 40.0, 20.0, [1.0; 4]);
+    f
+}
+
+#[test]
+fn filters_change_the_picture_but_not_the_interface() {
+    let mut g = gfx();
+    let mut f = labelled();
+    let plain = g.draw(&mut f, true).unwrap().unwrap();
+    let mut before = vec![plain.clone()];
+    for filter in Filter::ALL {
+        f.globals.set_filter(filter, 1.0);
+        let px = g.draw(&mut f, true).unwrap().unwrap();
+        assert!(before.iter().all(|b| *b != px), "{filter:?} looks like another one");
+        // The tube shows white as red, green and blue stripes, so not every value is high.
+        let label = at(&px, 80, 60);
+        assert!(*label.iter().max().unwrap() > 180, "{filter:?} hides the label: {label:?}");
+        f.globals.set_filter(filter, 0.0);
+        assert!(g.draw(&mut f, true).unwrap().unwrap() == plain, "{filter:?} is still there without strength");
+        before.push(px);
+    }
+    f.globals.set_filter(Filter::Ascii, 1.0);
+    f.globals.set_filter_size(16.0);
+    let large = g.draw(&mut f, true).unwrap().unwrap();
+    assert!(large != before[1]);
+}
+
+#[test]
+fn filters_of_your_own() {
+    let mut g = gfx();
+    let swap = g.add_filter("fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32> { return vec3<f32>(0.0, values().y, 1.0 - interface_at(at)); }").unwrap();
+    let mirror = g.add_filter("fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32> { return picture_at(vec2<f32>(picture_size().x - at.x, at.y)); }").unwrap();
+    assert_ne!(swap, mirror);
+    let mut f = labelled();
+    f.globals.set_filter(swap, 1.0);
+    f.globals.set_filter_values([0.0, 1.0, 0.0, 0.0]);
+    let px = g.draw(&mut f, true).unwrap().unwrap();
+    assert_eq!(at(&px, 480, 300), [0, 255, 255]);
+    assert_eq!(at(&px, 80, 60), [0, 255, 0]);
+    f.globals.set_filter(mirror, 1.0);
+    let px = g.draw(&mut f, true).unwrap().unwrap();
+    assert!(at(&px, SIZE.0 - 80, 60)[0] > 200 && at(&px, 80, 60)[0] < 100, "{:?} {:?}", at(&px, SIZE.0 - 80, 60), at(&px, 80, 60));
+
+    let wrong = g.add_filter("fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32> {\n  return nothing;\n}").unwrap_err();
+    assert!(wrong.contains("nothing") && wrong.contains("filter:2:"), "{wrong}");
+    // One from somewhere else is an error, and drawing goes on.
+    f.globals.set_filter(Filter::Own(7), 1.0);
+    assert!(g.draw(&mut f, true).unwrap_err().contains("filter 7"));
+    f.globals.set_filter(Filter::None, 1.0);
+    g.draw(&mut f, true).unwrap().unwrap();
 }

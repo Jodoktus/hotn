@@ -46,6 +46,12 @@ To draw on a canvas of your own, give it a size in CSS and call `run(start, draw
 [The examples](https://github.com/Jodoktus/hotn/tree/main/js/examples) go on from there. `game.html` has walking, jumping,
 throwing balls, and a basin that fills with water. [Play it](https://jodoktus.github.io/hotn/js/game.html).
 
+## Filters
+
+`cx.frame.setFilter("ascii")` turns the picture into letters. There are also `dots`, `handheld`, `tube`, `blueprint`,
+`pencil` and `heat`, and `gfx.addFilter(code)` adds your own. The [guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md#filters)
+says how to write one.
+
 ## With npm
 
 For tools such as Vite:

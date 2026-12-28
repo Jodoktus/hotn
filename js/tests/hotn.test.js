@@ -103,3 +103,13 @@ test("mistakes are explained", () => {
   assert.throws(() => hotn.run(null, () => {}), /web page/);
   assert.throws(() => hotn.run(null, 5), /function/);
 });
+
+test("filters have names", () => {
+  const frame = new Frame();
+  frame.setFilter("ascii");
+  frame.setFilter("dots", 0.5, 4);
+  frame.setFilter(0, 1, 0, [1, 2, 3, 4]);
+  assert.throws(() => frame.setFilter("letters"), /no filter.*ascii/);
+  assert.throws(() => frame.setFilter({}), /addFilter/);
+  assert.throws(() => frame.setFilter("ascii", 1, 0, [1]), /4/);
+});

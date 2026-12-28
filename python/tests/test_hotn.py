@@ -47,6 +47,23 @@ class Pictures(unittest.TestCase):
         frame.overlay(self.gfx.size).center(20, 2, (1, 1, 1, 1), "hello")
         self.assertNotEqual(before, self.gfx.picture(frame))
 
+    def test_filters(self):
+        frame = Frame()
+        frame.look(Camera((0, 0, 4), (0, 0, 0)), self.gfx.size)
+        frame.shapes(Light.day()).block((0, 0, 0), (1, 1, 1), WHITE, (1, 0.1, 0.1))
+        plain = self.gfx.picture(frame)
+        frame.set_filter("ascii", size=8)
+        self.assertNotEqual(plain, self.gfx.picture(frame))
+        own = self.gfx.add_filter("fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32> { return values().xyz; }")
+        frame.set_filter(own, values=(0, 1, 0, 0))
+        self.assertEqual(self.pixel(self.gfx.picture(frame), 320, 180), (0, 255, 0))
+        with self.assertRaisesRegex(ValueError, "ascii"):
+            frame.set_filter("letters")
+        with self.assertRaisesRegex(ValueError, "bracket"):
+            self.gfx.add_filter("fn effect() {")
+        with self.assertRaisesRegex(ValueError, "filter:1:"):
+            self.gfx.add_filter("fn effect() { nothing(); }")
+
     def test_beams_and_smoke(self):
         frame = Frame()
         frame.look(Camera((0, 0, 4), (0, 0, 0)), self.gfx.size)

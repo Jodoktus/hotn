@@ -84,7 +84,7 @@ pub struct Gfx {
     pipe_layout: vk::PipelineLayout,
     desc_pool: vk::DescriptorPool,
     sampler: vk::Sampler,
-    /// Indexed by the constants in `pipe`.
+    /// Indexed by the constants in `pipe`. Filters of your own come after those.
     pipes: Vec<vk::Pipeline>,
     frames: Vec<PerFrame>,
     frame_ix: usize,
@@ -124,6 +124,8 @@ mod pipe {
     pub const BRIGHT: usize = 13;
     pub const ACROSS: usize = 14;
     pub const DOWN: usize = 15;
+    /// The first filter of your own.
+    pub const OWN: usize = 16;
 }
 
 /// Stands for a window where there is none.
@@ -330,7 +332,10 @@ impl Gfx {
                     None,
                 )
                 .map_err(err("sampler"))?;
-            let pipes = make_pipelines(&dev, pipe_layout, scene_pass, post_pass, shadow_pass, glow_pass)?;
+            let pipes = make_pipelines(
+                &dev, pipe_layout, scene_pass, post_pass, shadow_pass, glow_pass,
+                include_bytes!(concat!(env!("OUT_DIR"), "/post.spv")), 0..=pipe::DOWN,
+            )?;
 
             let mut gfx = Gfx {
                 window: surface.map(|(surface, surface_fn)| Window {
@@ -351,6 +356,23 @@ impl Gfx {
             gfx.set_textures(&crate::font::textures())?;
             Ok(gfx)
         }
+    }
+
+    /// Adds a filter of your own, and returns what to give to [`Globals::set_filter`]. [`crate::filter`] says what
+    /// has to be in the code. The error says where a mistake is.
+    pub fn add_filter(&mut self, code: &str) -> R<crate::filter::Filter> {
+        let (module, info) = crate::filter::compile(code)?;
+        let options = naga::back::spv::Options { lang_version: (1, 0), flags: naga::back::spv::WriterFlags::empty(), ..Default::default() };
+        let words = naga::back::spv::write_vec(&module, &info, &options, None).map_err(err("filter"))?;
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let made = unsafe {
+            make_pipelines(
+                &self.dev, self.pipe_layout, self.scene_pass, self.post_pass, self.shadow_pass, self.glow_pass,
+                &bytes, pipe::POST..=pipe::POST,
+            )?
+        };
+        self.pipes.extend(made);
+        Ok(crate::filter::Filter::Own((self.pipes.len() - pipe::OWN - 1) as u32))
     }
 
     /// Width and height of the small picture in pixels. Interface coordinates use this.
@@ -738,6 +760,10 @@ impl Gfx {
     /// Draws one frame. `capture` returns the finished picture as RGBA8, and works off screen only. There,
     /// [`Gfx::picture`] is easier.
     pub fn draw(&mut self, frame: &mut Frame, capture: bool) -> R<Option<Vec<u8>>> {
+        let post = frame.globals.own_filter().map_or(pipe::POST, |n| pipe::OWN + n);
+        if post >= self.pipes.len() {
+            return Err(crate::filter::missing(post - pipe::OWN, self.pipes.len() - pipe::OWN));
+        }
         unsafe {
             if self.dirty || self.sized.extent.width == 0 {
                 self.make_sized()?;
@@ -860,7 +886,7 @@ impl Gfx {
             }
 
             begin(self.post_pass, s.out_fbs[image as usize], s.extent, &clears[..1], 0.0);
-            bind(pipe::POST);
+            bind(post);
             d.cmd_draw(cmd, 3, 1, 0, 0);
             d.cmd_end_render_pass(cmd);
 
@@ -1004,16 +1030,17 @@ unsafe fn make_pass(dev: &Device, color: Option<vk::Format>, depth: Option<vk::F
 
 unsafe fn make_pipelines(
     dev: &Device, layout: vk::PipelineLayout, scene: vk::RenderPass, post: vk::RenderPass, shadow: vk::RenderPass, glow: vk::RenderPass,
+    post_code: &[u8], kinds: std::ops::RangeInclusive<usize>,
 ) -> R<Vec<vk::Pipeline>> {
     let module = |bytes: &[u8]| {
         let words = ash::util::read_spv(&mut std::io::Cursor::new(bytes)).map_err(err("shader"))?;
         dev.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).map_err(err("shader"))
     };
     let scene_mod = module(include_bytes!(concat!(env!("OUT_DIR"), "/scene.spv")))?;
-    let post_mod = module(include_bytes!(concat!(env!("OUT_DIR"), "/post.spv")))?;
+    let post_mod = module(post_code)?;
 
     let mut out = vec![];
-    for kind in 0..=pipe::DOWN {
+    for kind in kinds {
         let is_glow = kind >= pipe::BRIGHT;
         let is_post = kind == pipe::POST || is_glow;
         let is_level = matches!(kind, pipe::LEVEL | pipe::MIRROR_LEVEL | pipe::SHADOW_LEVEL | pipe::SHADOW_OPAQUE);

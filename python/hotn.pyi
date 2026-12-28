@@ -126,6 +126,9 @@ class Gfx:
     def gpu_name(self) -> str: ...
     def load_textures(self, textures: Sequence[bytes]) -> int:
         """Loads textures from `hotn.texture`, and returns the number of the first. Replaces those from before."""
+    def add_filter(self, code: str) -> int:
+        """Adds a filter of your own for `Frame.set_filter`. It is WGSL code with a function
+        `fn effect(at: vec2<f32>, color: vec3<f32>) -> vec3<f32>`. Mistakes in it are a `ValueError`."""
     def set_level(self, level: Level) -> None:
         """Replaces everything that stands still. Draw it with `Frame.draw_level`."""
     def picture(self, frame: Frame) -> bytes:
@@ -188,6 +191,9 @@ class Frame:
     def set_fade(self, amount: float) -> None:
         """Fades to black."""
     def set_tint(self, color: _Vec3, amount: float) -> None: ...
+    def set_filter(self, filter: str | int, strength: float = 1, size: float = 0, values: Iterable[float] = (0, 0, 0, 0)) -> None:
+        """Turns the picture into something else: "ascii", "dots", "handheld", "tube", "blueprint", "pencil", "heat", or
+        what `Gfx.add_filter` returned. With `size` at 0 it has its normal size. `values` are for filters of your own."""
     def set_brightness(self, brightness: float) -> None:
         """1 is normal."""
     def clear(self) -> None:
