@@ -1,8 +1,8 @@
 # hotn for Python
 
 **Hack old things new.** A small 3D renderer that looks like an old console, with light that no old console had. This is the
-[Rust engine](https://github.com/Jodoktus/hotn) with a Python face: old look, lamps and shadows, mirrors, collision and
-liquids, in a window or straight into a picture.
+[Rust engine](https://github.com/Jodoktus/hotn) with a Python face: old look, lamps and shadows, mirrors, collision, liquids
+and sound, in a window or straight into a picture.
 
 ![A city at night, with lit towers, traffic and wet streets](https://raw.githubusercontent.com/Jodoktus/hotn/main/docs/images/city.png)
 
@@ -62,6 +62,24 @@ hotn.run("Hello", start, draw)
 `pencil` and `heat`, and `gfx.add_filter(code)` adds your own. The [guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md#filters)
 says how to write one.
 
+## Sound
+
+```python
+from hotn import Sound, Tune
+
+coin = Sound.coin()  # or jump, step, land, hit, power_up, laser, explosion, splash, click
+zap = Sound.synth("saw", pitch=1200, slide=-9, fade=0.3)
+tune = Tune(120).part("square", "c5 - e g | a - g .").part("noise", "k h s h").sound()
+
+# In draw:
+cx.sound.music(tune)
+cx.sound.play(coin)
+cx.sound.play(zap, place=(3, 1, 0), volume=0.5)
+```
+
+`Sound.from_wav` reads files, and `Mixer.offscreen()` mixes into memory, for videos. The
+[guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md#sound) has the rest.
+
 ## Coming from the guide
 
 [The guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md) is written for Rust, but names and order are the same here.
@@ -73,6 +91,7 @@ These things differ:
 - A level comes from shapes: `b = Shapes(light)`, then `b.block(..)`, then `Level(b)`.
 - `world.add(body)` returns the body. Keep it, and move it with `body.walk(..)`.
 - Keys have names: `cx.input.pressed("space")`.
+- What is in `Synth` and `Play` there are named arguments of `Sound.synth`, `tune.part` and `cx.sound.play` here.
 - `hotn.run` works once in each program, and only in the main thread.
 
 Editors know all names and what they do, because type hints come with it.

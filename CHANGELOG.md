@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- `hotn::sound` plays sounds and music. `Sound` has ready-made ones and reads WAV files, `Synth` makes them from a few numbers,
+  and `Tune` makes music from letters. They can come from a place in the level, with echo and other effects.
+- `cx.sound` plays them in programs that use `hotn::app`, and `Mixer::offscreen` mixes into memory, for videos.
+- All of it is in the Python and JavaScript packages, too.
+- It is behind the feature `sound`, which is on by default.
+
 ## 0.4.0
 
 - `Globals::set_filter` turns the picture into ASCII letters, comic dots, a blueprint and more. `Gfx::add_filter` adds

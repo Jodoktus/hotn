@@ -1,8 +1,8 @@
 # hotn for JavaScript
 
 **Hack old things new.** A small 3D renderer that looks like an old console, with light that no old console had. This is the
-[Rust engine](https://github.com/Jodoktus/hotn) with a JavaScript face: old look, lamps and shadows, mirrors, collision and
-liquids, on any web page. It draws with WebGPU, or with WebGL 2 where there is none.
+[Rust engine](https://github.com/Jodoktus/hotn) with a JavaScript face: old look, lamps and shadows, mirrors, collision, liquids
+and sound, on any web page. It draws with WebGPU, or with WebGL 2 where there is none.
 
 ![A city at night, with lit towers, traffic and wet streets](https://raw.githubusercontent.com/Jodoktus/hotn/main/docs/images/city.png)
 
@@ -51,6 +51,22 @@ throwing balls, and a basin that fills with water. [Play it](https://jodoktus.gi
 `cx.frame.setFilter("ascii")` turns the picture into letters. There are also `dots`, `handheld`, `tube`, `blueprint`,
 `pencil` and `heat`, and `gfx.addFilter(code)` adds your own. The [guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md#filters)
 says how to write one.
+
+## Sound
+
+```js
+const coin = Sound.coin(); // or jump, step, land, hit, powerUp, laser, explosion, splash, click
+const zap = Sound.synth({ wave: "saw", pitch: 1200, slide: -9, fade: 0.3 });
+const tune = new Tune(120).part("square", "c5 - e g | a - g .").part("noise", "k h s h").sound();
+
+// In draw:
+cx.sound.music(tune);
+cx.sound.play(coin);
+cx.sound.play(zap, { place: [3, 1, 0], volume: 0.5 });
+```
+
+Browsers stay silent until someone clicks, taps or presses a key. `Sound.fromWav` reads files. The
+[guide](https://github.com/Jodoktus/hotn/blob/main/docs/GUIDE.md#sound) has the rest.
 
 ## With npm
 

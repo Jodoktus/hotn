@@ -33,6 +33,7 @@ It is written in Rust, and you can use it from Rust, Python and JavaScript.
 - **Weather and decay:** fog, settled snow, and levels that fall to ruin
 - **Collision:** players and balls that do not pass through the level, moving things or each other
 - **Liquids:** water, slime and lava that pour, splash, fill what they run into and carry what is light enough
+- **Sound:** beeps, bangs and music made from a few numbers and letters, or your own WAV files, heard from where they happen
 - **Two backends, one API:** Vulkan 1.0 on the desktop, WebGPU or WebGL 2 in browsers
 - **Easy to build:** no Vulkan SDK needed, cargo compiles the shaders
 
@@ -61,6 +62,7 @@ For falling code that spells words, use `fly rain` instead, and `fly walk` for a
 | `fly` | Walk or fly through eleven scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
 | `hello` | The smallest program, a good place to start reading |
 | `game` | A small game to build on: walk, jump and throw balls |
+| `sound` | Plays all the ready-made sounds and a tune, or saves them as a file |
 | `cube` | Lights, a mirror and a shadow, in a window of its own instead of `hotn::app` |
 | `gallery -- pictures` | Saves all scenes as pictures in the folder `pictures` |
 | `bench` | Measures milliseconds per frame |
@@ -100,11 +102,11 @@ fn main() -> Result<(), String> {
 From there, [`examples/game.rs`](examples/game.rs) adds walking, jumping and throwing in about 100 lines. The same code runs
 in a window and in a browser.
 
-[The guide](docs/GUIDE.md) covers the rest: levels, textures, lights, shadows, mirrors, collision, browsers and speed.
+[The guide](docs/GUIDE.md) covers the rest: levels, textures, lights, shadows, mirrors, collision, sound, browsers and speed.
 
 ## Python and JavaScript
 
-Both have everything above: shapes, lights, text, keys and mouse, collision and liquids. The names are the same.
+Both have everything above: shapes, lights, text, keys and mouse, collision, liquids and sound. The names are the same.
 
 **[Python](python/README.md)** opens a window with Vulkan, or saves pictures without one:
 
@@ -147,7 +149,8 @@ await run(null, (state, cx) => {
 
 - hotn is young, and its API can still change.
 - Only the sun casts shadows, there is one mirror plane, and a frame has room for 24 lights.
-- It has been tested with software drivers on Linux. Reports from real graphics cards, Windows and phones are welcome.
+- It has been tested with software drivers on Linux, and its sound on Linux and in Chromium. Reports from real graphics cards,
+  Windows and phones are welcome.
 
 ## Tests
 

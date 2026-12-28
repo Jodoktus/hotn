@@ -2,6 +2,8 @@
 //!
 //! The engine hands out things that borrow from a frame, which Python cannot do. So a `Shapes` or `Ui` here keeps
 //! the frame it draws into, and `World` copies its bodies in and out around each step.
+mod sound;
+
 use engine::app::{key_named, App};
 use engine::filter::{self, Filter};
 use engine::gfx::TEX_SIZE;
@@ -1031,6 +1033,7 @@ struct Context {
     gfx: Py<Gfx>,
     frame: Py<Frame>,
     input: Py<Input>,
+    sound: Py<sound::Mixer>,
     /// Seconds since the first frame.
     time: f32,
     /// Seconds since the last frame, at most 0.1.
@@ -1044,6 +1047,7 @@ struct Context {
 #[pymethods]
 impl Context {
     fn look(&self, py: Python, camera: Camera) {
+        self.sound.get().0.listen(&camera.0);
         self.frame.borrow_mut(py).0.look(&camera.0, self.size);
     }
 
@@ -1076,6 +1080,8 @@ fn load(py: Python, theirs: &Py<Gfx>, gfx: &mut gfx::Gfx) -> Result<(), String> 
 fn run(py: Python, title: &str, start: Option<Py<PyAny>>, draw: Py<PyAny>, size: (u32, u32), vsync: bool) -> PyResult<()> {
     let raised: Arc<Mutex<Option<PyErr>>> = Arc::default();
     let (first, later) = (raised.clone(), raised.clone());
+    let mixer = engine::sound::Mixer::new();
+    let same = mixer.clone();
     let begin = move |g: &mut gfx::Gfx| {
         Python::attach(|py| {
             let go = || -> PyResult<Shell> {
@@ -1085,7 +1091,8 @@ fn run(py: Python, title: &str, start: Option<Py<PyAny>>, draw: Py<PyAny>, size:
                 let state = start.map_or_else(|| Ok(py.None()), |s| s.call1(py, (&gfx,)))?;
                 load(py, &gfx, g).map_err(wrong)?;
                 let (frame, input) = (Py::new(py, Frame::new())?, Py::new(py, Input(app::Input::default()))?);
-                Ok(Shell { state, context: Py::new(py, Context { gfx, frame, input, time: 0.0, seconds: 0.0, size, quit: false })? })
+                let sound = Py::new(py, sound::Mixer(same))?;
+                Ok(Shell { state, context: Py::new(py, Context { gfx, frame, input, sound, time: 0.0, seconds: 0.0, size, quit: false })? })
             };
             go().map_err(|e| {
                 *first.lock().unwrap() = Some(e);
@@ -1123,7 +1130,7 @@ fn run(py: Python, title: &str, start: Option<Py<PyAny>>, draw: Py<PyAny>, size:
             }
         }
     };
-    let app = App::new(title).size(size.0, size.1).vsync(vsync);
+    let app = App::new(title).sound(&mixer).size(size.0, size.1).vsync(vsync);
     // Other threads of Python can work while the window waits for the screen.
     let result = py.detach(|| app.run(begin, every));
     let raised = raised.lock().unwrap().take();
@@ -1178,6 +1185,8 @@ mod hotn {
     use super::*;
     #[pymodule_export]
     use super::{run, Body, Camera, Context, Frame, Gfx, Input, Level, Light, Liquid, Mat4, Shapes, Ui, World};
+    #[pymodule_export]
+    use super::sound::{Mixer, Sound, Tune, Voice};
 
     #[pymodule_init]
     fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {

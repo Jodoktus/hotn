@@ -1,11 +1,11 @@
-"""A small game to start from: walk, jump, throw balls, and fill a basin with water.
+"""A small game to start from: walk, jump, throw balls, and fill a basin with water, with sounds and a tune.
 
-WASD to walk, Space to jump, drag to look around, right click or F to throw, Escape to close.
+WASD to walk, Space to jump, drag to look around, right click or F to throw, M for the music, Escape to close.
 """
-from math import cos, sin
+from math import cos, dist, hypot, sin
 
 import hotn
-from hotn import Body, Camera, Level, Light, Liquid, Mat4, Shapes, World, texture
+from hotn import Body, Camera, Level, Light, Liquid, Mat4, Shapes, Sound, Tune, World, texture
 
 LIGHT = Light.day()
 
@@ -35,6 +35,17 @@ class Game:
         self.water = Liquid.water(self.world, (0, 0, -10), (10, 4, 0), 0.22)
         self.yaw = self.pitch = 0.0
 
+        # Sounds are made once, and played often.
+        self.step, self.jump, self.land, self.bounce = Sound.step(), Sound.jump(), Sound.land(), Sound.hit()
+        self.throw = Sound.synth("noise", pitch=700, slide=9, fade=0.15, volume=0.25)
+        # Letters are notes, and k, s and h are drums. Short parts repeat themselves.
+        tune = Tune(132)
+        tune.part("pulse", "a4 - c5 e | d - c b4 | c5 - a4 - | e - . . | f4 - a c5 | b4 - g - | a4 - - - | . . . .", volume=0.14)
+        tune.part("triangle", "a2 . a . | g . g . | f . f . | e . e . | d . d . | e . e . | a . a . | a . g .", volume=0.35)
+        tune.part("noise", "k h s h k k s h", volume=0.08)
+        self.tune, self.music = tune.sound(), True
+        self.stride = 0.0
+
     def draw(self, cx):
         keys, frame = cx.input, cx.frame
         if keys.pressed("escape"):
@@ -48,8 +59,13 @@ class Game:
         side, ahead = keys.wasd
         s, c = sin(self.yaw), cos(self.yaw)
         self.me.walk(((c * side + s * ahead) * 4, 0, (s * side - c * ahead) * 4))
-        if keys.pressed("space"):
-            self.me.jump(1.1)
+        if keys.pressed("space") and self.me.jump(1.1):
+            cx.sound.play(self.jump)
+        if self.me.grounded:
+            self.stride -= hypot(side, ahead) * 4 * cx.seconds
+            if self.stride < 0:
+                self.stride += 1.9
+                cx.sound.play(self.step, volume=0.7)
 
         # Throw.
         camera = Camera.turned(self.me.eye, self.yaw, self.pitch)
@@ -58,6 +74,7 @@ class Game:
             ball.speed = [a * 12 for a in camera.ahead]
             if self.world.is_free(ball):
                 self.balls.append(self.world.add(ball))
+                cx.sound.play(self.throw)
 
         cx.look(camera)
         frame.set_fog((0.42, 0.66, 0.90), 30, 120)
@@ -68,7 +85,23 @@ class Game:
         shapes = frame.shapes(LIGHT)
         shapes.cube(Mat4.rotation_y(cx.time), (0, 0.4, 0), (6, 0.3, 0.3), tint=(0.9, 0.2, 0.2))
         self.world.set_moving(frame)
+        # Whoever is stopped or turned around in one step has hit something.
+        before, fell = [ball.speed for ball in self.balls], not self.me.grounded and self.me.speed[1] < -2
         self.world.step(cx.seconds)
+        if fell and self.me.grounded:
+            cx.sound.play(self.land)
+        for ball, speed in zip(self.balls, before):
+            hard = dist(ball.speed, speed)
+            if hard > 1.5:
+                cx.sound.play(self.bounce, place=ball.pos, volume=min(hard / 10, 1), pitch=0.8 + hard * 0.03)
+
+        # It plays already most of the time, and then nothing happens.
+        if keys.pressed("m"):
+            self.music = not self.music
+        if self.music:
+            cx.sound.music(self.tune, 0.5)
+        else:
+            cx.sound.stop_music(0.5)
 
         if len(self.water.drops) < 900:
             self.water.pour((5, 2.5, -5), 0.3, (0, -2, 0), cx.seconds)
@@ -77,7 +110,7 @@ class Game:
 
         for ball in self.balls:
             shapes.ball(ball, self.tiles, (1.0, 0.7, 0.2))
-        cx.ui().center(cx.size[1] - 20, 1, (1, 1, 1), "wasd to walk, space to jump, drag to look, f to throw")
+        cx.ui().center(cx.size[1] - 20, 1, (1, 1, 1), "wasd to walk, space to jump, drag to look, f to throw, m for music")
 
 
 hotn.run("Game", Game, Game.draw)

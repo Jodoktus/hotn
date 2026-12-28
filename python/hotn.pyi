@@ -4,11 +4,12 @@ Metres, seconds and radians. Y points up. A point, direction or colour is any th
 """
 from collections.abc import Callable, Iterable, Sequence
 from os import PathLike
-from typing import Any, Optional, TypeVar, final
+from typing import Any, Literal, Optional, TypeVar, final
 
 _Vec2 = Iterable[float]
 _Vec3 = Iterable[float]
 _Color = Iterable[float]
+_Wave = Literal["square", "pulse", "triangle", "saw", "sine", "noise"]
 _S = TypeVar("_S")
 
 WHITE: int
@@ -69,6 +70,9 @@ class Context:
     @property
     def input(self) -> Input: ...
     @property
+    def sound(self) -> Mixer:
+        """Plays sounds and music."""
+    @property
     def time(self) -> float:
         """Seconds since the first frame."""
     @property
@@ -78,7 +82,7 @@ class Context:
     def size(self) -> tuple[float, float]:
         """Width and height of the small picture, in pixels."""
     def look(self, camera: Camera) -> None:
-        """Takes this frame from `camera`. Call it before glows, beams and liquids."""
+        """Takes this frame from `camera`, and hears from there, too. Call it before glows, beams and liquids."""
     def ui(self) -> Ui:
         """For text and boxes in front of everything."""
     def quit(self) -> None:
@@ -402,3 +406,168 @@ class Liquid:
         """Moves it on. The bodies of `world` push it aside, and it carries them."""
     def draw(self, frame: Frame, light: Light) -> None:
         """Call `look` before."""
+
+@final
+class Sound:
+    """Something to play. Make it once, and play it as often as you like."""
+
+    @staticmethod
+    def from_samples(samples: Iterable[float], channels: int = 1, rate: int = 44100) -> Sound:
+        """From samples between -1 and 1. With 2 channels, left and right take turns."""
+    @staticmethod
+    def from_wav(file: bytes) -> Sound:
+        """Reads a WAV file: `Sound.from_wav(open("door.wav", "rb").read())`."""
+    @staticmethod
+    def synth(
+        wave: _Wave = "square",
+        pitch: float = 440,
+        slide: float = 0,
+        vibrato: float = 0,
+        vibrato_speed: float = 6,
+        attack: float = 0,
+        hold: float = 0,
+        fade: float = 0.2,
+        volume: float = 0.3,
+    ) -> Sound:
+        """Makes a sound from a few numbers. `pitch` is in hertz, `slide` in octaves per second, `vibrato` in half tones,
+        and `attack`, `hold` and `fade` are the seconds until it is loud, stays loud and is silent again."""
+    @staticmethod
+    def jump() -> Sound:
+        """Someone jumps."""
+    @staticmethod
+    def step() -> Sound:
+        """A foot on the ground."""
+    @staticmethod
+    def land() -> Sound:
+        """Someone lands, or something heavy falls down."""
+    @staticmethod
+    def hit() -> Sound:
+        """Something gets hit, or bounces."""
+    @staticmethod
+    def coin() -> Sound:
+        """Something to collect."""
+    @staticmethod
+    def power_up() -> Sound:
+        """Something got better."""
+    @staticmethod
+    def laser() -> Sound:
+        """A shot of light."""
+    @staticmethod
+    def explosion() -> Sound:
+        """Something blows up."""
+    @staticmethod
+    def splash() -> Sound:
+        """Something falls into water."""
+    @staticmethod
+    def click() -> Sound:
+        """A button, or a line in a menu."""
+    def plus(self, other: Sound, after: float = 0) -> Sound:
+        """Both sounds as one, where `other` starts `after` seconds."""
+    def to_wav(self) -> bytes:
+        """A WAV file with 16 bits."""
+    @property
+    def seconds(self) -> float: ...
+    @property
+    def channels(self) -> int: ...
+    @property
+    def rate(self) -> int:
+        """Samples per second."""
+    @property
+    def samples(self) -> list[float]: ...
+
+@final
+class Tune:
+    """Music from letters: `Tune(120).part("square", "c4 e g - | a . a+c5 -").sound()`.
+
+    Everything between spaces is a step, and two steps are a beat: a note such as `c4`, `f#5` or `eb3`, several as `c4+e+g`,
+    `-` to hold it, `.` for silence, and `k`, `s` and `h` for drums. Short parts start again until the longest is over.
+    """
+
+    def __new__(cls, speed: float) -> Tune:
+        """`speed` is in beats per minute."""
+    def part(
+        self,
+        wave: _Wave,
+        notes: str,
+        volume: float = 0.3,
+        slide: float = 0,
+        vibrato: float = 0,
+        vibrato_speed: float = 6,
+        attack: float = 0,
+        fade: float = 0.2,
+    ) -> Tune:
+        """Adds an instrument and its notes, and returns the same tune."""
+    def sound(self) -> Sound: ...
+
+@final
+class Voice:
+    """Something that is playing, to change or stop it later."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
+@final
+class Mixer:
+    """Plays sounds and music. A window brings one along as `cx.sound`."""
+
+    def __new__(cls) -> Mixer:
+        """For the speakers, without a window."""
+    @staticmethod
+    def offscreen() -> Mixer:
+        """Mixes into memory. `update` moves it on, and `recording` returns what there was to hear."""
+    def play(
+        self,
+        sound: Sound,
+        volume: float = 1,
+        pitch: float = 1,
+        pan: float = 0,
+        place: Optional[_Vec3] = None,
+        near: float = 2,
+        far: float = 40,
+        repeat: bool = False,
+    ) -> Voice:
+        """Plays it once, or until you stop it with `repeat`. A `pitch` of 2 is twice as fast and an octave higher. `pan` is
+        from -1 for the left to 1 for the right. With a `place` it comes from there instead: as loud as can be up to `near`
+        metres, and silent from `far` on."""
+    def play_at(self, sound: Sound, place: _Vec3) -> Voice:
+        """Plays it once from this place."""
+    def change(
+        self,
+        voice: Voice,
+        volume: Optional[float] = None,
+        pitch: Optional[float] = None,
+        pan: Optional[float] = None,
+        place: Optional[_Vec3] = None,
+        near: Optional[float] = None,
+        far: Optional[float] = None,
+        repeat: Optional[bool] = None,
+    ) -> None:
+        """Changes what you name while it plays. Nothing happens if it is over."""
+    def music(self, sound: Sound, fade: float = 1) -> None:
+        """Plays it over and over, while the music from before fades out. Nothing happens if it plays already, so you can
+        call it in every frame."""
+    def stop_music(self, fade: float = 1) -> None: ...
+    def stop(self, voice: Voice, fade: float = 0) -> None: ...
+    def stop_all(self, fade: float = 0) -> None:
+        """Also stops the music."""
+    def is_playing(self, voice: Voice) -> bool: ...
+    def listen(self, camera: Camera) -> None:
+        """Puts the ears where the camera is. `cx.look` does it for you."""
+    def set_volume(self, volume: float) -> None:
+        """Loudness of everything. 1 is normal."""
+    def set_music_volume(self, volume: float) -> None: ...
+    def pause(self, on: bool = True) -> None:
+        """Stops the time for all sounds, or lets it go on with False."""
+    def set_echo(self, amount: float, seconds: float = 1) -> None:
+        """The echo of a room, for everything but the music. `amount` is from 0 to 1, and `seconds` is how long it takes to fade."""
+    def set_muffled(self, amount: float) -> None:
+        """Takes the high tones away, as under water. From 0 to 1."""
+    def set_crushed(self, amount: float) -> None:
+        """Makes everything rough, like the few bits of an old console. From 0 to 1."""
+    def update(self, seconds: float) -> None:
+        """Moves it on, after `offscreen`. A window does it for you."""
+    def recording(self) -> Sound:
+        """All that there was to hear since the last call, in stereo. Only after `offscreen`."""
+    @property
+    def problem(self) -> Optional[str]:
+        """Why nothing is to be heard, if there is a reason."""
