@@ -61,6 +61,10 @@ required-features = ["window"]
 name = "game"
 required-features = ["window"]
 
+[[example]]
+name = "model"
+required-features = ["window"]
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

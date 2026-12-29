@@ -4,6 +4,7 @@ Metres, seconds and radians. Y points up. A point, direction or colour is any th
 """
 from collections.abc import Callable, Iterable, Sequence
 from os import PathLike
+from pathlib import Path
 from typing import Any, Optional, TypeVar, final
 
 _Vec2 = Iterable[float]
@@ -113,6 +114,9 @@ class Input:
     def right_down(self) -> bool: ...
     @property
     def right_clicked(self) -> bool: ...
+    @property
+    def dropped(self) -> list[Path]:
+        """Files that were dropped onto the window since the last frame. Always empty on Linux with Wayland."""
 
 @final
 class Gfx:
@@ -224,10 +228,40 @@ class Shapes:
     def sphere(self, m: Mat4, radius: float, tex: int = ..., tint: Optional[_Vec3] = None) -> None: ...
     def ball(self, body: Body, tex: int = ..., tint: Optional[_Vec3] = None) -> None:
         """The ball that `body` is, turned as it rolled."""
+    def model(self, m: Mat4, model: Model, tex: int = ..., tint: Optional[_Vec3] = None) -> None:
+        """A model from a file, moved and turned by `m`."""
     def turned(self, m: Mat4, center: _Vec2, profile: Sequence[tuple[float, float]], sides: int, tex: int = ..., tint: Optional[_Vec3] = None) -> None:
         """A shape turned around the Z axis. `profile` lists (z, radius) from front (-Z) to back."""
     def face(self, m: Mat4, points: Sequence[_Vec3], uvs: Optional[Sequence[_Vec2]] = None, tex: int = ..., tint: Optional[_Vec3] = None) -> None:
         """A flat shape. The points go counter-clockwise as seen from the front."""
+
+@final
+class Model:
+    """A shape from an STL file, made ready for the engine: with Y up, on the ground, and with as few triangles as
+    the shape needs. Draw it with `Shapes.model`."""
+
+    def __new__(cls, stl: bytes) -> Model:
+        """Takes what is in an STL file. One unit there is one metre here, so call `fit` next."""
+    @staticmethod
+    def open(path: str | PathLike[str]) -> Model: ...
+    def fit(self, longest: float) -> Model:
+        """The same with its longest side this many metres long."""
+    def turned(self, axis: _Vec3, angle: float) -> Model:
+        """The same turned around `axis`, and back on the ground."""
+    def simplify(self, triangles: int) -> Model:
+        """The same with about this many triangles, or fewer."""
+    def smooth(self, angle: float) -> Model:
+        """Edges that bend by more than `angle`, in radians, look sharp. 0 makes every triangle flat."""
+    @property
+    def size(self) -> tuple[float, float, float]:
+        """Width, height and depth in metres."""
+    @property
+    def triangles(self) -> int: ...
+    @property
+    def loaded(self) -> int:
+        """How many triangles the file had."""
+    def to_stl(self) -> bytes:
+        """The model as it is now, as an STL file that loads fast."""
 
 @final
 class Level:

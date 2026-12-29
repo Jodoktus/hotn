@@ -4,7 +4,9 @@ use glam::{Mat4, Vec3};
 use hotn::filter::Filter;
 use hotn::font;
 use hotn::gfx::{Frame, Gfx, LevelVertex, Vertex, EMISSIVE, MIRROR};
-use hotn::mesh::{Builder, Light, Ui};
+use hotn::camera::Camera;
+use hotn::mesh::{Builder, Level, Light, Ui};
+use hotn::model::Model;
 
 const SIZE: (u32, u32) = (960, 540);
 
@@ -36,6 +38,34 @@ fn interface_lands_on_the_right_pixels() {
     assert!(green > 200 && r < 20 && b < 20, "{r} {green} {b}");
     for (x, y) in [(390, 220), (490, 220), (440, 190), (440, 250)] {
         assert!(at(&px, x, y).iter().all(|c| *c < 20), "{x} {y}");
+    }
+}
+
+/// The same picture from the level and from a frame, and nothing is left of it inside out.
+#[test]
+fn models_show_up() {
+    let corner = |i: usize| Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32);
+    let sides = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    let triangles: Vec<[Vec3; 3]> = sides.iter().flat_map(|s| [[s[0], s[1], s[2]], [s[0], s[2], s[3]]]).map(|t| t.map(corner)).collect();
+    let model = Model::from_triangles(&triangles).unwrap().fit(2.0);
+    let model = Model::from_stl(&model.to_stl()).unwrap();
+    let mut g = gfx();
+    let paint = |b: &mut Builder| {
+        b.flags = EMISSIVE;
+        b.light = Light { ambient: Vec3::ONE, dir: Vec3::Y, color: Vec3::ZERO };
+        b.model(&Mat4::IDENTITY, &model, font::WHITE, Vec3::new(1.0, 0.0, 0.0));
+    };
+    let level = Level::build(Light::day(), paint);
+    assert_eq!((level.vertices.len(), level.indices.len()), (24, 36));
+    g.set_level(&level).unwrap();
+    for from in [Vec3::new(3.0, 4.0, 3.0), Vec3::new(-4.0, 1.0, -2.0)] {
+        for still in [true, false] {
+            let mut f = Frame::default();
+            f.look(&Camera::new(from, Vec3::Y), g.small_size());
+            if still { f.draw_level() } else { paint(&mut f.shapes(Light::day())) }
+            let px = g.draw(&mut f, true).unwrap().unwrap();
+            assert!(at(&px, 480, 270)[0] > 150 && at(&px, 60, 270)[0] < 20, "{from} {still}: {:?}", at(&px, 480, 270));
+        }
     }
 }
 

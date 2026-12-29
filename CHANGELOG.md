@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- `Model` loads STL files, and `Builder::model` draws them. It joins and merges triangles until there are only as many as
+  the shape needs, and `simplify` goes as low as you like. It is in the Python and JavaScript packages, too.
+- `Input::dropped` lists files that were dropped onto the window.
+- `Level::build` and `Level::from_triangles` keep corners that are the same only once, which leaves less to work out for
+  the graphics card. `Level::vertices` is shorter for that reason. Use `indices` to find the corners of a triangle.
+
 ## 0.4.0
 
 - `Globals::set_filter` turns the picture into ASCII letters, comic dots, a blueprint and more. `Gfx::add_filter` adds

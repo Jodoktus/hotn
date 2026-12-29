@@ -1,4 +1,6 @@
 //! Builds small meshes on the CPU: boxes, turned shapes, sprites, text.
+use crate::model::Model;
+use crate::simplify::QuickMap;
 use crate::{font, gfx::*};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
@@ -62,9 +64,18 @@ impl Level {
         Level::from_triangles(&out)
     }
 
-    /// Makes a level of any triangles, such as a model that you loaded.
+    /// Makes a level of any triangles. Corners that are the same are kept only once.
     pub fn from_triangles(corners: &[Vertex]) -> Level {
-        Level { vertices: corners.iter().map(|v| (*v).into()).collect(), indices: (0..corners.len() as u32).collect() }
+        let mut level = Level { vertices: vec![], indices: Vec::with_capacity(corners.len()) };
+        let mut known: QuickMap<[u32; 11], u32> = QuickMap::default();
+        for v in corners {
+            let v = LevelVertex::from(*v);
+            level.indices.push(*known.entry(v.bits()).or_insert_with(|| {
+                level.vertices.push(v);
+                level.vertices.len() as u32 - 1
+            }));
+        }
+        level
     }
 }
 
@@ -164,6 +175,15 @@ impl<'a> Builder<'a> {
             let (u, v) = (u * d, v * d);
             self.face(m, &f, &[Vec2::new(0., v), Vec2::new(u, v), Vec2::new(u, 0.), Vec2::ZERO], tex, tint);
         }
+    }
+
+    /// A [`Model`] from a file, moved and turned by `m`. The texture goes on from six sides, as on a box.
+    pub fn model(&mut self, m: &Mat4, model: &Model, tex: u32, tint: Vec3) {
+        let (light, tex, density) = (self.light, tex | self.flags, self.density);
+        model.each(m, self.out, |pos, normal, uv| {
+            let c = light.at(normal) * tint;
+            Vertex { pos: pos.into(), uv: (uv * density).into(), tex, color: [c.x, c.y, c.z, 1.0] }
+        });
     }
 
     /// A shape turned around the Z axis. `profile` lists (z, radius) from front (-Z) to back.

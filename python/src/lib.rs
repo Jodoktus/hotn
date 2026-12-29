@@ -329,6 +329,11 @@ impl Shapes {
         self.build(py, |b| b.ball(&body.0, tex, self::tint(tint)));
     }
 
+    #[pyo3(signature = (m, model, tex=font::WHITE, tint=None))]
+    fn model(&mut self, py: Python, m: Mat4, model: &Model, tex: u32, tint: Option<V3>) {
+        self.build(py, |b| b.model(&m.0, &model.0, tex, self::tint(tint)));
+    }
+
     #[pyo3(signature = (m, center, profile, sides, tex=font::WHITE, tint=None))]
     #[allow(clippy::too_many_arguments)]
     fn turned(&mut self, py: Python, m: Mat4, center: V2, profile: Vec<(f32, f32)>, sides: usize, tex: u32, tint: Option<V3>) {
@@ -344,6 +349,62 @@ impl Shapes {
         }
         self.build(py, |b| b.face(&m.0, &points, &uvs, tex, self::tint(tint)));
         Ok(())
+    }
+}
+
+/// A shape from an STL file.
+#[pyclass(frozen, module = "hotn")]
+struct Model(engine::model::Model);
+
+#[pymethods]
+impl Model {
+    /// Takes what is in an STL file.
+    #[new]
+    fn new(py: Python, stl: Vec<u8>) -> PyResult<Model> {
+        py.detach(|| engine::model::Model::from_stl(&stl)).map(Model).map_err(PyValueError::new_err)
+    }
+
+    /// Reads an STL file.
+    #[staticmethod]
+    fn open(py: Python, path: PathBuf) -> PyResult<Model> {
+        let bytes = std::fs::read(&path)?;
+        let made = py.detach(|| engine::model::Model::from_stl(&bytes));
+        made.map(Model).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
+    }
+
+    fn fit(&self, longest: f32) -> Model {
+        Model(self.0.clone().fit(longest))
+    }
+
+    fn turned(&self, axis: V3, angle: f32) -> Model {
+        Model(self.0.clone().turned(Quat::from_axis_angle(axis.v().normalize_or(Vec3::Y), angle)))
+    }
+
+    fn simplify(&self, py: Python, triangles: usize) -> Model {
+        py.detach(|| Model(self.0.clone().simplify(triangles)))
+    }
+
+    fn smooth(&self, angle: f32) -> Model {
+        Model(self.0.clone().smooth(angle))
+    }
+
+    #[getter]
+    fn size(&self) -> T3 {
+        self.0.size().into()
+    }
+
+    #[getter]
+    fn triangles(&self) -> usize {
+        self.0.triangles()
+    }
+
+    #[getter]
+    fn loaded(&self) -> usize {
+        self.0.loaded()
+    }
+
+    fn to_stl<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.to_stl())
     }
 }
 
@@ -1023,6 +1084,11 @@ impl Input {
     fn right_clicked(&self) -> bool {
         self.0.right_clicked()
     }
+
+    #[getter]
+    fn dropped(&self) -> Vec<PathBuf> {
+        self.0.dropped().to_vec()
+    }
 }
 
 /// What `run` hands to your function for every frame.
@@ -1177,7 +1243,7 @@ mod textures {
 mod hotn {
     use super::*;
     #[pymodule_export]
-    use super::{run, Body, Camera, Context, Frame, Gfx, Input, Level, Light, Liquid, Mat4, Shapes, Ui, World};
+    use super::{run, Body, Camera, Context, Frame, Gfx, Input, Level, Light, Liquid, Mat4, Model, Shapes, Ui, World};
 
     #[pymodule_init]
     fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {

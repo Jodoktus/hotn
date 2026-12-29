@@ -71,6 +71,7 @@ These things differ:
 - `tex` and `tint` can be left out.
 - What is in `frame.globals` there is in `frame` here: `frame.set_fog(..)`.
 - A level comes from shapes: `b = Shapes(light)`, then `b.block(..)`, then `Level(b)`.
+- A model comes from `Model.open("thing.stl")`, or from bytes with `Model(..)`: `b.model(Mat4(), model.fit(2))`.
 - `world.add(body)` returns the body. Keep it, and move it with `body.walk(..)`.
 - Keys have names: `cx.input.pressed("space")`.
 - `hotn.run` works once in each program, and only in the main thread.

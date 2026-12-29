@@ -84,6 +84,8 @@ only in camelCase: `draw_level` is `drawLevel`. These things differ:
 - `tex` and `tint` can be left out.
 - What is in `frame.globals` there is in `frame` here: `frame.setFog(..)`.
 - A level comes from shapes: `const b = new Shapes(light)`, then `b.block(..)`, then `new Level(b)`.
+- A model comes from the bytes of an STL file: `new Model(new Uint8Array(await file.arrayBuffer())).fit(2)`, where `file`
+  can come from `fetch`, an `<input type="file">` or a `drop` event. Draw it with `b.model(Mat4.identity(), model)`.
 - `world.add(body)` returns the body. Keep it, and move it with `body.walk(..)`. Set whole values: `body.pos = [0, 1, 0]`.
 - Keys have names: `cx.input.pressed("space")`.
 - `run` returns a promise. It is done after `cx.quit()`, and fails if something throws.
