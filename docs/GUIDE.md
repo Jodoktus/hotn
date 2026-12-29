@@ -6,6 +6,7 @@ How to feed hotn, in detail. For a first look, see the [README](../README.md); f
 
 - [Your first program](#your-first-program)
 - [Drawing](#drawing)
+- [Models](#models)
 - [Without the app](#without-the-app)
 - [Conventions](#conventions)
 - [Shadows and reflections](#shadows-and-reflections)
@@ -67,7 +68,8 @@ the size of the window. [`examples/game.rs`](../examples/game.rs) goes on from h
 | Glows, lamps, beams | `frame.glow`, `frame.lamp`, `frame.spotlight` |
 | Smoke and sprites | `hotn::mesh::sprite` into `frame.blend` or `frame.add` |
 | Text and boxes on top | `cx.ui()`, or `frame.overlay(size)` |
-| A model of your own | Push `Vertex` values into `frame.solid`, or `Level::from_triangles` |
+| A model from an STL file | `Model::open`, then `model` where you would use `block` |
+| Triangles of your own | Push `Vertex` values into `frame.solid`, or `Level::from_triangles` |
 
 Call `look` before glows and beams, because they turn to the camera.
 
@@ -77,6 +79,49 @@ that you loaded with an image crate.
 
 Lamps light the texture, and do not know the `tint` of a shape. A white texture with a red tint turns white under a strong
 lamp. Where lamps shine, put the colour in the texture, with `texture::plain`.
+
+## Models
+
+`Model` reads STL files, the kind that 3D printers, CAD programs and scanners use:
+
+```rust,no_run
+use hotn::prelude::*;
+
+struct Game {
+    ship: Model,
+}
+
+fn start(gfx: &mut Gfx) -> Result<Game, String> {
+    let steel = gfx.load_textures(&[texture::plain([150, 160, 175])])?;
+    // Files have no unit, so say how long the longest side is, in metres.
+    let tower = Model::open("tower.stl")?.fit(12.0);
+    let level = Level::build(Light::day(), |b| b.model(&Mat4::IDENTITY, &tower, steel, Vec3::ONE));
+    gfx.set_level(&level)?;
+    // It moves, so it gets along with fewer triangles.
+    Ok(Game { ship: Model::open("ship.stl")?.fit(3.0).simplify(800) })
+}
+
+fn draw(game: &mut Game, cx: &mut Context) {
+    cx.frame.draw_level();
+    let m = Mat4::from_translation(vec3(0.0, 5.0, 0.0)) * Mat4::from_rotation_y(cx.time);
+    cx.frame.shapes(Light::day()).model(&m, &game.ship, WHITE, Vec3::ONE);
+}
+```
+
+Loading does the work that makes a model fast to draw. It joins loose triangles, turns the ones that face the wrong way,
+turns Z up into Y up, and merges triangles as long as the shape stays the same to a fraction of a pixel. Relief finer than
+that is lost. Then it sorts them, so that the level can skip what is out of view.
+
+- It stands on the ground with its middle above the origin. If it lies on its side, use `turned`.
+- `simplify(500)` makes do with 500 triangles. Fewer look more like an old console. What moves is worked out for every
+  frame, and a frame has room for about 130,000 triangles, so this matters most there.
+- `smooth(0.0)` makes every triangle flat, and a larger angle rounds more edges.
+- A model in the level is solid, too: give the level to `World::from_level`. For one that moves, put a few boxes with the
+  same shape into `set_moving`, which looks at every triangle.
+- STL files have no colours or textures. Textures go on from six sides, as on a box.
+- Scans with a million triangles take several seconds to load. Save the result of `to_stl` once, and load that instead.
+- `cx.input.dropped()` lists files that someone dropped onto the window. [`examples/model.rs`](../examples/model.rs) uses it.
+- For other kinds of files, read the triangles yourself and give them to `Model::from_triangles`.
 
 ## Without the app
 
@@ -425,6 +470,7 @@ Without the app, `Gfx::for_canvas(canvas, (width, height)).await` takes the plac
 | `src/web.rs` | `Gfx` in browsers, on WebGPU or WebGL 2 |
 | `src/cull.rs` | Finds the parts of the level that a picture can show |
 | `src/mesh.rs` | `Level`, `Light`, and what builds triangles: `Builder` (boxes, balls, turned shapes), `sprite`, `beam`, `cone`, and `Ui` (rectangles, text) |
+| `src/model.rs`, `src/simplify.rs` | `Model`: reads STL files, and makes do with fewer triangles |
 | `src/collide.rs` | Keeps players and balls from passing through things |
 | `src/liquid.rs` | Water, slime and lava |
 | `src/font.rs` | 5x7 pixel font: A-Z, 0-9, punctuation and Polish letters, drawn as capitals |

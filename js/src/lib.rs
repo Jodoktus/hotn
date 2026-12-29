@@ -405,6 +405,16 @@ impl Shapes {
         Ok(())
     }
 
+    /// A model from a file, moved and turned by `m`.
+    pub fn model(
+        &mut self, #[wasm_bindgen(unchecked_param_type = "Matrix")] m: &[f32], model: &Model,
+        #[wasm_bindgen(unchecked_optional_param_type = "number")] tex: Option<u32>, #[wasm_bindgen(unchecked_optional_param_type = "Vec3")] tint: Option<Vec<f32>>,
+    ) -> Res<()> {
+        let (m, t) = (mat(m)?, self::tint(tint)?);
+        self.build(|b| b.model(&m, &model.0, tex.unwrap_or(font::WHITE), t));
+        Ok(())
+    }
+
     /// A shape turned around the Z axis. `profile` lists `[z, radius]` from front (-Z) to back.
     pub fn turned(
         &mut self, #[wasm_bindgen(unchecked_param_type = "Matrix")] m: &[f32], #[wasm_bindgen(unchecked_param_type = "Vec2")] center: &[f32],
@@ -435,6 +445,63 @@ impl Shapes {
         }
         self.build(|b| b.face(&m, &points, &uvs, tex.unwrap_or(font::WHITE), t));
         Ok(())
+    }
+}
+
+/// A shape from an STL file, made ready for the engine: with Y up, on the ground, and with as few triangles as the
+/// shape needs. Draw it with `shapes.model`.
+#[wasm_bindgen]
+pub struct Model(engine::model::Model);
+
+#[wasm_bindgen]
+impl Model {
+    /// Takes what is in an STL file. One unit there is one metre here, so call `fit` next.
+    #[wasm_bindgen(constructor)]
+    pub fn new(stl: &[u8]) -> Res<Model> {
+        engine::model::Model::from_stl(stl).map(Model).map_err(|e| mistake(&e))
+    }
+
+    /// The same with its longest side this many metres long.
+    pub fn fit(&self, longest: f32) -> Model {
+        Model(self.0.clone().fit(longest))
+    }
+
+    /// The same turned around `axis`, and back on the ground.
+    pub fn turned(&self, #[wasm_bindgen(unchecked_param_type = "Vec3")] axis: &[f32], angle: f32) -> Res<Model> {
+        Ok(Model(self.0.clone().turned(Quat::from_axis_angle(v3(axis)?.normalize_or(Vec3::Y), angle))))
+    }
+
+    /// The same with about this many triangles, or fewer.
+    pub fn simplify(&self, triangles: usize) -> Model {
+        Model(self.0.clone().simplify(triangles))
+    }
+
+    /// Edges that bend by more than `angle`, in radians, look sharp. 0 makes every triangle flat.
+    pub fn smooth(&self, angle: f32) -> Model {
+        Model(self.0.clone().smooth(angle))
+    }
+
+    /// Width, height and depth in metres.
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> Vec<f32> {
+        self.0.size().to_array().to_vec()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn triangles(&self) -> usize {
+        self.0.triangles()
+    }
+
+    /// How many triangles the file had.
+    #[wasm_bindgen(getter)]
+    pub fn loaded(&self) -> usize {
+        self.0.loaded()
+    }
+
+    /// The model as it is now, as an STL file that loads fast.
+    #[wasm_bindgen(js_name = toStl)]
+    pub fn to_stl(&self) -> Vec<u8> {
+        self.0.to_stl()
     }
 }
 

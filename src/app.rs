@@ -24,6 +24,7 @@ use crate::gfx::{Frame, Gfx};
 use crate::mesh::Ui;
 use glam::Vec2;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
@@ -231,6 +232,7 @@ pub struct Input {
     held: [bool; 2],
     clicked: [bool; 2],
     finger: Option<u64>,
+    dropped: Vec<PathBuf>,
 }
 
 impl Input {
@@ -288,6 +290,12 @@ impl Input {
         self.clicked[1]
     }
 
+    /// Files that were dropped onto the window since the last frame, such as a [`Model`](crate::model::Model). Always
+    /// empty in browsers, where the page gets them, and on Linux with Wayland.
+    pub fn dropped(&self) -> &[PathBuf] {
+        &self.dropped
+    }
+
     fn key(&mut self, key: Key, down: bool) {
         if !down {
             self.down.remove(&key);
@@ -309,6 +317,7 @@ impl Input {
     /// Forgets what only holds for one frame.
     fn next(&mut self) {
         self.pressed.clear();
+        self.dropped.clear();
         (self.moved, self.wheel, self.clicked) = (Vec2::ZERO, 0.0, [false; 2]);
     }
 
@@ -458,6 +467,7 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(key) = event.physical_key {
                 self.input.key(key, event.state == ElementState::Pressed);
             },
+            WindowEvent::DroppedFile(path) => self.input.dropped.push(path),
             WindowEvent::Focused(false) => self.input.let_go(),
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;

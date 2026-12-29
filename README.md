@@ -33,6 +33,7 @@ It is written in Rust, and you can use it from Rust, Python and JavaScript.
 - **Weather and decay:** fog, settled snow, and levels that fall to ruin
 - **Collision:** players and balls that do not pass through the level, moving things or each other
 - **Liquids:** water, slime and lava that pour, splash, fill what they run into and carry what is light enough
+- **Models:** load an STL file, and hotn turns it into a mesh with as few triangles as its shape needs
 - **Two backends, one API:** Vulkan 1.0 on the desktop, WebGPU or WebGL 2 in browsers
 - **Easy to build:** no Vulkan SDK needed, cargo compiles the shaders
 
@@ -61,6 +62,7 @@ For falling code that spells words, use `fly rain` instead, and `fly walk` for a
 | `fly` | Walk or fly through eleven scenes and a city. `examples/web/build.sh` turns it into a page for browsers |
 | `hello` | The smallest program, a good place to start reading |
 | `game` | A small game to build on: walk, jump and throw balls |
+| `model -- thing.stl` | Shows an STL file. Drop another one onto the window |
 | `cube` | Lights, a mirror and a shadow, in a window of its own instead of `hotn::app` |
 | `gallery -- pictures` | Saves all scenes as pictures in the folder `pictures` |
 | `bench` | Measures milliseconds per frame |

@@ -14,6 +14,7 @@
 //! | Place the camera | [`Camera`](camera::Camera), [`Frame::look`](gfx::Frame::look) |
 //! | Draw things that move | [`Frame::shapes`](gfx::Frame::shapes), [`Builder`](mesh::Builder) |
 //! | Draw things that stand still | [`Level`](mesh::Level), [`Gfx::set_level`](gfx::Gfx::set_level) |
+//! | Load an STL file | [`Model`](model::Model), [`Builder::model`](mesh::Builder::model) |
 //! | Put up lamps and spotlights | [`Frame::lamp`](gfx::Frame::lamp), [`Frame::spotlight`](gfx::Frame::spotlight) |
 //! | Have shadows, mirrors, fog, bloom, scanlines | [`Globals`](gfx::Globals) |
 //! | Turn the picture into letters, comic dots, or something of your own | [`filter`] |
@@ -42,6 +43,8 @@ pub mod font;
 pub mod gfx;
 pub mod liquid;
 pub mod mesh;
+pub mod model;
+mod simplify;
 pub mod texture;
 #[cfg(not(target_arch = "wasm32"))]
 mod vulkan;
@@ -62,6 +65,7 @@ pub mod prelude {
     pub use crate::gfx::{Frame, Gfx, EMISSIVE, MIRROR, SKY, SOFT};
     pub use crate::liquid::Liquid;
     pub use crate::mesh::{Builder, Level, Light, Ui};
+    pub use crate::model::Model;
     pub use crate::texture;
     pub use glam::{vec2, vec3, vec4, Mat4, Quat, Vec2, Vec3, Vec4};
 }

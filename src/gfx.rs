@@ -103,6 +103,14 @@ impl LevelVertex {
         LevelVertex { pos, uv, tex, color: [r, g, b, turn].map(half), color2: [r2, g2, b2, extra].map(half), life: life.map(half) }
     }
 
+    /// All of it, to find corners that are the same.
+    pub(crate) fn bits(&self) -> [u32; 11] {
+        let ([x, y, z], [u, v]) = (self.pos.map(f32::to_bits), self.uv.map(f32::to_bits));
+        let two = |a: u16, b: u16| (a as u32) << 16 | b as u32;
+        let ([a, b, c, d], [e, f, g, h], [i, j]) = (self.color, self.color2, self.life);
+        [x, y, z, u, v, self.tex, two(a, b), two(c, d), two(e, f), two(g, h), two(i, j)]
+    }
+
     /// Its life, exactly as the shader sees it.
     pub(crate) fn life(&self) -> (f32, f32) {
         (unhalf(self.life[0]), unhalf(self.life[1]))

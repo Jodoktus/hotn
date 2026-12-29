@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 const folder = pathToFileURL(resolve(process.env.HOTN ?? "target/js") + "/");
 const hotn = await import(new URL("hotn.js", folder));
 await hotn.default({ module_or_path: await readFile(new URL("hotn_bg.wasm", folder)) });
-const { Body, Camera, Frame, Level, Light, Liquid, Mat4, Shapes, Texture, World } = hotn;
+const { Body, Camera, Frame, Level, Light, Liquid, Mat4, Model, Shapes, Texture, World } = hotn;
 
 const near = (a, b, by = 0.01) => assert.ok(Math.abs(a - b) < by, `${a} is not near ${b}`);
 
@@ -90,6 +90,20 @@ test("textures", () => {
   assert.equal(Texture.checker([0, 0, 0], [9, 9, 9], 8).length, Texture.SIZE ** 2 * 4);
   assert.equal(Texture.WHITE, 0);
   assert.throws(() => Texture.paint(() => { throw new RangeError("mine"); }), RangeError);
+});
+
+test("models load", () => {
+  const corners = [[0, 0, 0], [20, 0, 0], [0, 20, 0], [0, 0, 40]];
+  const text = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]]
+    .map((f) => `facet normal 0 0 0\nouter loop\n${f.map((i) => `vertex ${corners[i].join(" ")}\n`).join("")}endloop\nendfacet\n`).join("");
+  const model = new Model(new TextEncoder().encode(`solid test\n${text}endsolid\n`)).fit(2);
+  assert.deepEqual([model.triangles, model.loaded, ...model.size], [4, 4, 1, 2, 1]);
+  near(model.turned([1, 0, 0], Math.PI / 2).size[1], 1);
+  assert.equal(new Model(model.toStl()).triangles, 4);
+  const frame = new Frame();
+  frame.shapes(Light.day()).model(Mat4.identity(), model);
+  assert.equal(frame.triangles, 4);
+  assert.throws(() => new Model(new Uint8Array(9)), /no STL/);
 });
 
 test("mistakes are explained", () => {

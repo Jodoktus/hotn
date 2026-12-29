@@ -1,10 +1,11 @@
 """Draws real pictures without a window, so it needs a Vulkan driver. Run it with `python -m unittest`."""
+import math
 import os
 import tempfile
 import unittest
 
 import hotn
-from hotn import WHITE, Body, Camera, Frame, Gfx, Level, Light, Liquid, Mat4, Shapes, World, texture
+from hotn import WHITE, Body, Camera, Frame, Gfx, Level, Light, Liquid, Mat4, Model, Shapes, World, texture
 
 
 def floor():
@@ -150,6 +151,27 @@ class Things(unittest.TestCase):
         m = Mat4.translation((1, 2, 3)) @ Mat4.scale([2, 2, 2])
         self.assertEqual(m.point((1, 1, 1)), (3, 4, 5))
         self.assertEqual(Mat4(m.values).point((0, 0, 0)), (1, 2, 3))
+
+    def test_models_load(self):
+        corners = [(0, 0, 0), (20, 0, 0), (0, 20, 0), (0, 0, 40)]
+        text = "solid test\n"
+        for f in [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)]:
+            text += "facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % corners[i] for i in f) + "endloop\nendfacet\n"
+        model = Model(text.encode()).fit(2)
+        self.assertEqual((model.triangles, model.loaded, model.size), (4, 4, (1, 2, 1)))
+        self.assertAlmostEqual(model.turned((1, 0, 0), math.pi / 2).size[1], 1, 4)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.stl")
+            with open(path, "wb") as f:
+                f.write(model.to_stl())
+            self.assertEqual(Model.open(path).triangles, 4)
+        frame = Frame()
+        frame.shapes(Light.day()).model(Mat4(), model)
+        self.assertEqual(frame.triangles, 4)
+        with self.assertRaisesRegex(ValueError, "no STL"):
+            Model(b"nonsense")
+        with self.assertRaises(FileNotFoundError):
+            Model.open("not there.stl")
 
     def test_values_are_whole(self):
         ball = Body.ball((0, 0, 0), 0.5)
