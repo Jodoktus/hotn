@@ -349,6 +349,40 @@ fn liquids_let_something_through_and_lava_glows() {
     assert!(lava[0] > 200 && lava[1] > 60 && lava[2] < 120, "{lava:?}");
 }
 
+#[test]
+fn liquids_reflect_if_they_should() {
+    use hotn::prelude::*;
+    let mut g = gfx();
+    let (world, a, b) = (World::default(), Vec3::splat(-3.0), Vec3::splat(3.0));
+    // How much redder the water is where the red square over it should show, and next to that.
+    let mut look = |make: fn(&World, Vec3, Vec3, f32) -> Liquid, reflective: Option<f32>, mirror: bool, eye: f32| {
+        let mut l = make(&world, a, b, 0.1);
+        l.fill(Vec3::new(-1.5, -0.4, -1.5), Vec3::new(1.5, 0.0, 1.5));
+        l.reflective = reflective.unwrap_or(l.reflective);
+        let mut f = Frame::default();
+        f.look(&Camera::new(Vec3::new(0.0, eye, 4.0), Vec3::ZERO), g.small_size());
+        f.solid.extend(square(Vec3::new(0.0, 1.0, -1.7), Vec3::X * 0.5, Vec3::Y * 0.6, EMISSIVE, [1.0, 0.0, 0.0, 1.0]));
+        if mirror {
+            // A floor far below that has the mirror for itself.
+            f.solid.extend(square(Vec3::Y * -2.0, Vec3::X * 9.0, Vec3::NEG_Z * 9.0, MIRROR, [0.2, 0.2, 0.2, 1.0]));
+            f.globals.set_mirror(Vec3::Y * -2.0, Vec3::Y, 1.0);
+        }
+        l.draw(&mut f, Light::day());
+        let px = g.draw(&mut f, true).unwrap().unwrap();
+        let red = |x: f32| seen(&px, &f, Vec3::new(x, -0.8, -1.7)).map(|c| c as i32);
+        let (image, beside) = (red(0.0), red(1.1));
+        (image[0] - image[2]) - (beside[0] - beside[2])
+    };
+    for mirror in [false, true] {
+        assert!(look(Liquid::water, None, mirror, 1.5) > 60, "{}", look(Liquid::water, None, mirror, 1.5));
+        assert!(look(Liquid::water, Some(0.0), mirror, 1.5).abs() < 12);
+        assert!(look(Liquid::slime, None, mirror, 1.5).abs() < 12);
+        assert!(look(Liquid::slime, Some(1.0), mirror, 1.5) > 60);
+    }
+    // From below, there is nothing to see, and nothing goes wrong.
+    look(Liquid::water, None, false, -1.5);
+}
+
 /// A grey floor and a white label.
 fn labelled() -> Frame {
     let mut f = floor(0);

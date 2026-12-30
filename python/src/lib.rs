@@ -887,7 +887,8 @@ fn room(min: Vec3, max: Vec3, drop: f32) -> PyResult<()> {
 
 fields! {
     Liquid {
-        cloudy set_cloudy cloudy: f32, foam set_foam foam: f32, thick set_thick thick: f32, glows set_glows glows: bool,
+        cloudy set_cloudy cloudy: f32, foam set_foam foam: f32, thick set_thick thick: f32,
+        reflective set_reflective reflective: f32, glows set_glows glows: bool,
         weight set_weight weight: f32, gravity set_gravity gravity: f32, limit set_limit limit: usize,
     }
 

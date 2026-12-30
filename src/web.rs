@@ -9,7 +9,7 @@ const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// The shader bindings that each kind of pass may touch. A picture cannot be bound while it is drawn to.
-const BINDINGS: [&[u32]; 7] = [&[0, 1, 2, 4, 5, 8], &[0, 1, 2, 4, 8], &[0, 1, 2], &[0, 3], &[6], &[7], &[0, 3, 6]];
+const BINDINGS: [&[u32]; 7] = [&[0, 1, 2, 4, 5, 8, 9], &[0, 1, 2, 4, 8], &[0, 1, 2], &[0, 3], &[6], &[7], &[0, 3, 6]];
 const SCENE: usize = 0;
 const MIRROR_: usize = 1;
 const SHADOW: usize = 2;
@@ -17,6 +17,8 @@ const BRIGHT: usize = 3;
 const ACROSS: usize = 4;
 const DOWN: usize = 5;
 const POST: usize = 6;
+/// Comes after those: the bindings of `MIRROR_`, but with the globals for what a liquid reflects.
+const POOL: usize = BINDINGS.len();
 
 struct Pipes {
     level: wgpu::RenderPipeline,
@@ -33,6 +35,8 @@ struct Sized {
     depth: wgpu::TextureView,
     mirror_color: wgpu::TextureView,
     mirror_depth: wgpu::TextureView,
+    /// What a liquid reflects. It borrows the depth of the mirror.
+    pool_color: wgpu::TextureView,
     glow: [wgpu::TextureView; 2],
 }
 
@@ -57,6 +61,7 @@ pub struct Gfx {
     /// Filters of your own.
     own: Vec<wgpu::RenderPipeline>,
     uniforms: wgpu::Buffer,
+    pool_uniforms: wgpu::Buffer,
     vertices: wgpu::Buffer,
     sampler: wgpu::Sampler,
     /// Gives 1 where the shadow map is nearer to the sun.
@@ -100,6 +105,7 @@ impl Sized {
             depth: picture(dev, small, DEPTH, false),
             mirror_color: picture(dev, small, COLOR, true),
             mirror_depth: picture(dev, small, DEPTH, false),
+            pool_color: picture(dev, small, COLOR, true),
             glow: [picture(dev, tiny, COLOR, true), picture(dev, tiny, COLOR, true)],
         }
     }
@@ -188,10 +194,10 @@ impl Gfx {
             add: make.scene(of, vs, Some(fs), Kind::Add),
             blend: make.scene(of, vs, Some(fs), Kind::Blend),
         };
-        let uniforms = dev.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals"), size: size_of::<Globals>() as u64,
+        let [uniforms, pool_uniforms] = ["globals", "globals of the pool"].map(|label| dev.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label), size: size_of::<Globals>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
-        });
+        }));
         let vertices = dev.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vertices"), size: (MAX_DYNAMIC * size_of::<Vertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
@@ -217,7 +223,7 @@ impl Gfx {
             atlas: upload_textures(&dev, &queue, &layers),
             solid_layers: without_holes(&layers),
             sized: Sized::new(&dev, 1, 1),
-            surface, config, layouts, groups: vec![], uniforms, vertices, sampler, nearer, level: None, chunks: Chunks::default(),
+            surface, config, layouts, groups: vec![], uniforms, pool_uniforms, vertices, sampler, nearer, level: None, chunks: Chunks::default(),
             want: size, dirty: true, stretched: false, gpu_name, dev, queue,
         };
         gfx.bind();
@@ -280,8 +286,8 @@ impl Gfx {
 
     fn bind(&mut self) {
         let s = &self.sized;
-        let resource = |binding| match binding {
-            0 => self.uniforms.as_entire_binding(),
+        let resource = |binding, pool: bool| match binding {
+            0 => if pool { &self.pool_uniforms } else { &self.uniforms }.as_entire_binding(),
             1 => wgpu::BindingResource::Sampler(&self.sampler),
             8 => wgpu::BindingResource::Sampler(&self.nearer),
             _ => wgpu::BindingResource::TextureView(match binding {
@@ -290,13 +296,17 @@ impl Gfx {
                 4 => &self.shadow,
                 5 => &s.mirror_color,
                 6 => &s.glow[0],
+                9 => &s.pool_color,
                 _ => &s.glow[1],
             }),
         };
-        self.groups = BINDINGS.iter().zip(&self.layouts).map(|(used, layout)| {
-            let entries: Vec<_> = used.iter().map(|&binding| wgpu::BindGroupEntry { binding, resource: resource(binding) }).collect();
-            self.dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
-        }).collect();
+        let group = |i: usize, pool| {
+            let entries: Vec<_> = BINDINGS[i].iter().map(|&binding| wgpu::BindGroupEntry { binding, resource: resource(binding, pool) }).collect();
+            self.dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.layouts[i], entries: &entries })
+        };
+        let mut groups: Vec<_> = (0..BINDINGS.len()).map(|i| group(i, false)).collect();
+        groups.push(group(MIRROR_, true));
+        self.groups = groups;
     }
 
     /// Replaces all textures, also the ones that come with hotn: start with [`crate::font::textures`] to keep
@@ -354,14 +364,17 @@ impl Gfx {
         let screen = out.texture.create_view(&Default::default());
 
         let s = &self.sized;
-        let mirror = frame.prepare(s.small, s.scale, self.config.format.is_srgb());
+        let flipped = frame.prepare(s.small, s.scale, self.config.format.is_srgb());
         self.queue.write_buffer(&self.uniforms, 0, bytes(std::slice::from_ref(&frame.globals)));
+        if flipped.1 {
+            self.queue.write_buffer(&self.pool_uniforms, 0, bytes(&[frame.globals.at_pool()]));
+        }
         let at = frame.pack(|first, list| {
             if !list.is_empty() {
                 self.queue.write_buffer(&self.vertices, (first * size_of::<Vertex>()) as u64, bytes(list));
             }
         });
-        let plan = Plan::new(frame, &self.chunks, mirror, s.small);
+        let plan = Plan::new(frame, &self.chunks, flipped, s.small);
         let fog = frame.globals.fog.map(f64::from);
         let fog = wgpu::Color { r: fog[0], g: fog[1], b: fog[2], a: 1.0 };
 
@@ -413,8 +426,9 @@ impl Gfx {
                 draw(&mut pass, &self.shadow_solid, at.solid);
             }
         }
-        if let Some(p) = &plan.mirror {
-            let mut pass = begin(Some(&s.mirror_color), Some((&s.mirror_depth, wgpu::StoreOp::Discard)), MIRROR_);
+        for (p, color, group) in [(&plan.mirror, &s.mirror_color, MIRROR_), (&plan.pool, &s.pool_color, POOL)] {
+            let Some(p) = p else { continue };
+            let mut pass = begin(Some(color), Some((&s.mirror_depth, wgpu::StoreOp::Discard)), group);
             view(&mut pass, 0.1, 1.0);
             let [x, y, w, h] = p.area;
             pass.set_scissor_rect(x, y, w, h);

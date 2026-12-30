@@ -143,6 +143,9 @@ class Things(unittest.TestCase):
         self.assertIsNone(water.height(9, 9))
         frame = Frame()
         frame.look(Camera((0, 2, 4), (0, 0, 0)), (480, 270))
+        self.assertGreater(water.reflective, 0)
+        water.reflective = 0
+        self.assertEqual(water.reflective, 0)
         water.draw(frame, Light.day())
         self.assertGreater(frame.triangles, 100)
 

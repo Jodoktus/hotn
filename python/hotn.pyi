@@ -377,6 +377,8 @@ class Liquid:
     cloudy: float
     foam: float
     thick: float
+    reflective: float
+    """How much its top mirrors what is around, from 0 for not at all to 1."""
     glows: bool
     weight: float
     gravity: float

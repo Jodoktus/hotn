@@ -1,5 +1,5 @@
 //! Leaves out the parts of the level mesh that a picture cannot show.
-use crate::gfx::{Frame, LevelVertex, Vertex, GLOW, MIRROR, SHADOW_SIZE, SKY};
+use crate::gfx::{Frame, LevelVertex, Vertex, GLOW, MIRROR, REFLECTS, SHADOW_SIZE, SKY};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 /// Indices per chunk. Has to be a multiple of three.
@@ -51,12 +51,14 @@ pub struct Pass {
 pub struct Plan {
     pub shadow: Option<Pass>,
     pub mirror: Option<Pass>,
+    /// What a liquid reflects.
+    pub pool: Option<Pass>,
     pub level: Vec<(u32, u32)>,
 }
 
 impl Plan {
-    /// `mirror` says whether it is on, and `small` is the size of the picture in pixels.
-    pub fn new(frame: &Frame, chunks: &Chunks, mirror: bool, small: (u32, u32)) -> Plan {
+    /// `mirror` and `pool` say whether they are on, and `small` is the size of the picture in pixels.
+    pub fn new(frame: &Frame, chunks: &Chunks, (mirror, pool): (bool, bool), small: (u32, u32)) -> Plan {
         let g = &frame.globals;
         let (ruin, wobbles) = (g.virus[0], g.virus[1] > 0.0);
         let whole: [&[_]; 2] = [&frame.level, &frame.level_unseen];
@@ -66,11 +68,20 @@ impl Plan {
         let shiny = match mirror {
             false => None,
             true if wobbles => Some(Rect::WHOLE),
-            true => chunks.shiny(&whole[..1], &[&frame.solid, &frame.blend, &frame.add], &view, g.view_proj).and_then(|r| r.grown(slack)),
+            true => chunks.shiny(&whole[..1], &[&frame.solid, &frame.blend, &frame.add], &view, g.view_proj, MIRROR).and_then(|r| r.grown(slack)),
+        };
+        let wet = match pool {
+            false => None,
+            true if wobbles => Some(Rect::WHOLE),
+            // Waves look to the side of where they are.
+            true => chunks.shiny(&[], &[&frame.blend], &view, g.view_proj, 255 << REFLECTS).and_then(|r| r.grown(slack))
+                .and_then(|r| r.grown(Vec2::splat(0.4))),
         };
         let shadow = (g.sun[3] > 0.0).then(|| {
-            let cameras = [g.view_proj, g.mirror_proj];
-            let seen = if wobbles { Some(Rect::WHOLE) } else { footprint(g.sun_proj, &cameras[..1 + shiny.is_some() as usize]) };
+            let mut cameras = vec![g.view_proj];
+            cameras.extend(shiny.map(|_| g.mirror_proj));
+            cameras.extend(wet.map(|_| g.pool_proj));
+            let seen = if wobbles { Some(Rect::WHOLE) } else { footprint(g.sun_proj, &cameras) };
             // Lookups reach a few texels to the side.
             match seen.and_then(|r| r.grown(Vec2::splat(32.0 / SHADOW_SIZE as f32))) {
                 None => Pass { area: [0; 4], level: vec![], opaque: vec![] },
@@ -84,14 +95,16 @@ impl Plan {
                 }
             }
         });
-        let mirror = shiny.map(|r| {
-            let mut view = View::new(g.mirror_proj, ruin).wobbling(wobbles).in_front_of(g.mirror);
+        let flipped = |r: Rect, proj: Mat4, plane: [f32; 4]| {
+            let mut view = View::new(proj, ruin).wobbling(wobbles).in_front_of(plane);
             if !wobbles {
-                view = view.within(g.mirror_proj, r);
+                view = view.within(proj, r);
             }
             Pass { area: r.pixels(small), level: chunks.visible(&whole, &view, None), opaque: vec![] }
-        });
-        Plan { shadow, mirror, level: chunks.visible(&whole[..1], &view, None) }
+        };
+        let mirror = shiny.map(|r| flipped(r, g.mirror_proj, g.mirror));
+        let pool = wet.map(|r| flipped(r, g.pool_proj, g.pool_plane()));
+        Plan { shadow, mirror, pool, level: chunks.visible(&whole[..1], &view, None) }
     }
 }
 
@@ -246,9 +259,9 @@ impl Chunks {
         Chunks { chunks, count: indices.len() as u32 }
     }
 
-    /// Where in the picture of camera `proj` a mirror can be, among these ranges and loose triangles.
-    /// None if there is no mirror in view.
-    pub fn shiny(&self, lists: &[&[(u32, u32)]], loose: &[&[Vertex]], view: &View, proj: Mat4) -> Option<Rect> {
+    /// Where in the picture of camera `proj` a mirror can be, among these ranges and loose triangles. The latter
+    /// need one of the bits in `flags`. None if there is no mirror in view.
+    pub fn shiny(&self, lists: &[&[(u32, u32)]], loose: &[&[Vertex]], view: &View, proj: Mat4, flags: u32) -> Option<Rect> {
         let mut r = Rect::NONE;
         // What is behind the camera has no place in the picture.
         let ahead = [proj.row(3) - Vec4::W * 1e-3];
@@ -266,7 +279,7 @@ impl Chunks {
                 }
             }
         }
-        for t in loose.iter().flat_map(|l| l.chunks_exact(3)).filter(|t| t[0].tex & MIRROR != 0) {
+        for t in loose.iter().flat_map(|l| l.chunks_exact(3)).filter(|t| t[0].tex & flags != 0) {
             let [a, b, c] = [t[0].pos, t[1].pos, t[2].pos].map(Vec3::from);
             [(a, b), (b, c), (c, a)].into_iter().for_each(|(a, b)| add(a, b));
         }
@@ -390,14 +403,14 @@ mod tests {
                 .map(|p| LevelVertex::new(p, [0.0; 2], tex, [1.0; 3], [1.0; 3], 0.0, [0.0, 9.0], 0.0));
             Chunks::new(&v, &[0, 1, 2])
         };
-        let see = |tex| floor(tex).shiny(&[&[(0, 3)]], &[], &view(0.0), proj);
+        let see = |tex| floor(tex).shiny(&[&[(0, 3)]], &[], &view(0.0), proj, MIRROR);
         let far = proj.project_point3(Vec3::new(0.0, -2.0, -40.0)).y;
         let r = see(MIRROR).unwrap();
         assert_eq!((r.min, r.max.x), (Vec2::NEG_ONE, 1.0));
         assert!((r.max.y - far).abs() < 1e-3, "{r:?}");
         assert_eq!(see(0), None);
         let loose = [[-1.0, 0.0, -10.0], [1.0, 0.0, -10.0], [0.0, 1.0, -10.0]].map(|pos| Vertex { pos, uv: [0.0; 2], tex: MIRROR, color: [1.0; 4] });
-        let r = floor(0).shiny(&[], &[&loose], &view(0.0), proj).unwrap();
+        let r = floor(0).shiny(&[], &[&loose], &view(0.0), proj, MIRROR).unwrap();
         assert!(r.min.y.abs() < 1e-3 && r.max.x < 0.2, "{r:?}");
     }
 

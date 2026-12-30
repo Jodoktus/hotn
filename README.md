@@ -32,7 +32,7 @@ It is written in Rust, and you can use it from Rust, Python and JavaScript.
 - **Reflections:** a mirror plane for polished floors, water and puddles
 - **Weather and decay:** fog, settled snow, and levels that fall to ruin
 - **Collision:** players and balls that do not pass through the level, moving things or each other
-- **Liquids:** water, slime and lava that pour, splash, fill what they run into and carry what is light enough
+- **Liquids:** water, slime and lava that pour, splash, reflect, fill what they run into and carry what is light enough
 - **Two backends, one API:** Vulkan 1.0 on the desktop, WebGPU or WebGL 2 in browsers
 - **Easy to build:** no Vulkan SDK needed, cargo compiles the shaders
 
