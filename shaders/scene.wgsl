@@ -13,7 +13,7 @@ struct Globals {
     refuge: vec4<f32>,
     light_pos: array<vec4<f32>, 24>, // xyz, radius
     light_col: array<vec4<f32>, 24>,
-    post: array<vec4<f32>, 4>,
+    post: array<vec4<f32>, 4>, // the last number says how many pixels of the picture one of the interface is
     sun_proj: mat4x4<f32>,    // world to shadow map
     sun: vec4<f32>,           // direction towards the sun, how dark its shadows are
     mirror_proj: mat4x4<f32>, // view_proj of the mirrored world
@@ -149,7 +149,7 @@ fn place(v: In, level: bool, proj: mat4x4<f32>) -> Out {
     }
     let res = g.params.zw;
     if (v.tex & UI) != 0u {
-        o.clip = vec4<f32>(v.pos.xy / res * 2.0 - 1.0, 0.0, 1.0);
+        o.clip = vec4<f32>(v.pos.xy * g.post[3].w / res * 2.0 - 1.0, 0.0, 1.0);
         return o;
     }
     var p = v.pos;
@@ -310,7 +310,7 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
             // Rings and wind: the picture in the water trembles sideways by a few pixels.
             let p = floor(i.world.xz * 6.0);
             let wave = sin(p.y * 1.7 + g.cam.w * 2.3) + sin(p.x * 1.1 - g.cam.w * 1.6);
-            at.x = clamp(at.x + i32(round(wave * g.shine.w)), 0, i32(g.params.z) - 1);
+            at.x = clamp(at.x + i32(round(wave * g.shine.w * g.post[3].w)), 0, i32(g.params.z) - 1);
         }
         // The mirrored world was drawn from the same camera, so its picture lines up with this one.
         let seen = textureLoad(mirrored, at, 0).rgb;

@@ -587,10 +587,14 @@ struct Waiting {
     textures: Option<Vec<Vec<u8>>>,
     filters: Vec<String>,
     level: Option<Arc<mesh::Level>>,
+    lines: Option<u32>,
 }
 
 impl Waiting {
     fn load(self, gfx: &mut gfx::Gfx) -> Result<(), String> {
+        if let Some(n) = self.lines {
+            gfx.set_lines(n)?;
+        }
         if let Some(t) = self.textures {
             gfx.load_textures(&t)?;
         }
@@ -636,13 +640,24 @@ impl Gfx {
             return Err(PyValueError::new_err("the picture is empty"));
         }
         let g = gfx::Gfx::offscreen((width, height)).map_err(wrong)?;
-        Ok(Gfx { size: g.small_size(), full: (width, height), gpu_name: g.gpu_name.clone(), inner: Renderer::Own(Box::new(g)), filters: 0 })
+        Ok(Gfx { size: g.ui_size(), full: (width, height), gpu_name: g.gpu_name.clone(), inner: Renderer::Own(Box::new(g)), filters: 0 })
     }
 
-    /// Width and height of the small picture, in pixels.
+    /// Width and height of the interface, in its pixels.
     #[getter]
     fn size(&self) -> (f32, f32) {
         self.size
+    }
+
+    fn set_lines(&mut self, lines: u32) -> PyResult<()> {
+        match &mut self.inner {
+            Renderer::Own(g) => {
+                g.set_lines(lines).map_err(wrong)?;
+                self.size = g.ui_size();
+            }
+            Renderer::Window(w) => w.lines = Some(lines),
+        }
+        Ok(())
     }
 
     fn load_textures(&mut self, textures: Vec<Vec<u8>>) -> PyResult<u32> {
@@ -1038,7 +1053,7 @@ struct Context {
     time: f32,
     /// Seconds since the last frame, at most 0.1.
     seconds: f32,
-    /// Width and height of the small picture.
+    /// Width and height of the interface.
     size: (f32, f32),
     #[pyo3(name = "_quit")]
     quit: bool,
@@ -1085,7 +1100,7 @@ fn run(py: Python, title: &str, start: Option<Py<PyAny>>, draw: Py<PyAny>, size:
     let begin = move |g: &mut gfx::Gfx| {
         Python::attach(|py| {
             let go = || -> PyResult<Shell> {
-                let size = g.small_size();
+                let size = g.ui_size();
                 let waiting = Renderer::Window(Waiting::default());
                 let gfx = Py::new(py, Gfx { inner: waiting, size, full: (0, 0), gpu_name: g.gpu_name.clone(), filters: 0 })?;
                 let state = start.map_or_else(|| Ok(py.None()), |s| s.call1(py, (&gfx,)))?;

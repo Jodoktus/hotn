@@ -118,8 +118,10 @@ fn picture() -> Result<Vec<u8>, String> {
   `Mat4::from_scale(vec3(1.0, -1.0, 1.0)) * Mat4::perspective_rh(..)`.
 - Textures are 128x128 RGBA8 sRGB, row 0 at the top, with nearest sampling, repeating.
 - Vertex colours are linear multipliers on the texel and may go above 1. The renderer clamps at 4.
-- Interface positions are pixels of the small picture, which is 200 to 400 pixels high, depending on the window.
-  So count from `cx.size()` for things at the bottom or on the right. `Gfx::small_size` gives its size.
+- The picture is drawn small, 200 to 400 pixels high depending on the window, and then enlarged. `App::lines` or
+  `Gfx::set_lines` asks for more pixels, 270 being normal. `Gfx::small_size` gives its size.
+- Interface positions are pixels of the interface, which is 200 to 400 pixels high, too, and stays like that in a finer
+  picture. So count from `cx.size()` for things at the bottom or on the right. Without `hotn::app`, that is `Gfx::ui_size`.
 - A frame holds up to 400,000 vertices besides the level mesh. What does not fit is left out, the interface last.
 
 ### Vertex lists of a `Frame`

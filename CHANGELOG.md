@@ -7,6 +7,9 @@
 - `cx.sound` plays them in programs that use `hotn::app`, and `Mixer::offscreen` mixes into memory, for videos.
 - All of it is in the Python and JavaScript packages, too.
 - It is behind the feature `sound`, which is on by default.
+- `App::lines` and `Gfx::set_lines` draw a finer picture than the usual 270 rows. Text, the mouse and filters keep their size.
+  In Python it is `gfx.set_lines`, and in JavaScript `gfx.setLines`.
+- `Gfx::ui_size` is the size to give to `Frame::overlay`. `small_size` is the same as long as you do not ask for more rows.
 
 ## 0.4.0
 

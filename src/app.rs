@@ -91,6 +91,7 @@ pub struct App {
     title: String,
     size: (u32, u32),
     vsync: bool,
+    lines: u32,
     validate: bool,
     sound: Mixer,
     #[cfg(target_arch = "wasm32")]
@@ -114,7 +115,7 @@ impl App {
     /// A window of 1280 by 720 that waits for the screen.
     pub fn new(title: &str) -> App {
         App {
-            title: title.into(), size: (1280, 720), vsync: true, validate: false, sound: Mixer::new(),
+            title: title.into(), size: (1280, 720), vsync: true, lines: crate::gfx::LINES, validate: false, sound: Mixer::new(),
             #[cfg(target_arch = "wasm32")]
             canvas: None,
             #[cfg(target_arch = "wasm32")]
@@ -130,6 +131,11 @@ impl App {
     /// Whether to wait for the screen, which avoids torn pictures. It is on unless you turn it off.
     pub fn vsync(self, on: bool) -> App {
         App { vsync: on, ..self }
+    }
+
+    /// How many rows of pixels the picture has, more or less. [`Gfx::set_lines`] says more, and changes it later.
+    pub fn lines(self, lines: u32) -> App {
+        App { lines, ..self }
     }
 
     /// Lets Vulkan's validation layer check every call, if it is installed. Slow, and off by default.
@@ -211,9 +217,9 @@ pub struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// Width and height of the small picture, in pixels.
+    /// Width and height of the interface, in its pixels: [`Gfx::ui_size`].
     pub fn size(&self) -> (f32, f32) {
-        self.gfx.small_size()
+        self.gfx.ui_size()
     }
 
     /// Draws this frame from `camera`, and hears from there, too.
@@ -224,7 +230,7 @@ impl Context<'_> {
 
     /// For text and boxes in front of everything.
     pub fn ui(&mut self) -> Ui<'_> {
-        self.frame.overlay(self.gfx.small_size())
+        self.frame.overlay(self.gfx.ui_size())
     }
 
     /// Closes the window after this frame. In browsers it only stops if the page brought its own canvas.
@@ -392,6 +398,7 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
             let size = w.inner_size();
             gfx.resize(size.width, size.height);
         }
+        gfx.set_lines(self.app.lines)?;
         let start = self.start.take().ok_or("started twice")?;
         self.state = Some(start(&mut gfx)?);
         self.gfx = Some(gfx);
@@ -433,7 +440,7 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
         }
     }
 
-    /// From pixels of the window to those of the small picture.
+    /// From pixels of the window to those of the interface.
     fn small(&self, x: f64, y: f64) -> Vec2 {
         let (Some(gfx), Some(w)) = (&self.gfx, &self.window) else { return Vec2::ZERO };
         #[allow(unused_mut)]
@@ -446,7 +453,7 @@ impl<S, F: FnOnce(&mut Gfx) -> Result<S, String>, D: FnMut(&mut S, &mut Context)
                 height = c.client_height() as f32 * w.scale_factor() as f32;
             }
         }
-        Vec2::new(x as f32, y as f32) * gfx.small_size().1 / height.max(1.0)
+        Vec2::new(x as f32, y as f32) * gfx.ui_size().1 / height.max(1.0)
     }
 }
 

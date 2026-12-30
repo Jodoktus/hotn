@@ -37,7 +37,7 @@ pub(crate) const SHADOW_SIZE: u32 = 2048;
 
 /// Uses `Globals::gun_proj` instead of `view_proj`, for things held close to the camera.
 pub const GUN: u32 = 1024;
-/// The position is in pixels of the small picture. [`Ui`] sets it for you.
+/// The position is in pixels of the interface. [`Ui`] sets it for you.
 pub const UI: u32 = 2048;
 /// The texture's alpha says how much it glows, not how transparent it is.
 pub const GLOW: u32 = 4096;
@@ -314,7 +314,7 @@ impl Globals {
 
     /// Breaks the mirror into puddles on level ground, for wet streets. `coverage` is about how much of the
     /// ground is under water, from 0 (the default: all of it mirrors evenly) to 1. `ripple` is how far the
-    /// reflection trembles, in pixels of the small picture.
+    /// reflection trembles, in pixels of the interface.
     pub fn set_puddles(&mut self, coverage: f32, ripple: f32) {
         self.shine[2] = coverage.clamp(0.0, 1.0);
         self.shine[3] = ripple.max(0.0);
@@ -415,7 +415,7 @@ impl Frame {
         self.level.push((0, u32::MAX));
     }
 
-    /// For text and boxes in front of everything. `size` is [`Gfx::small_size`].
+    /// For text and boxes in front of everything. `size` is [`Gfx::ui_size`].
     pub fn overlay(&mut self, size: (f32, f32)) -> Ui<'_> {
         Ui { out: &mut self.ui, w: size.0, h: size.1 }
     }
@@ -474,12 +474,13 @@ impl Frame {
     }
 
     /// Fills in what depends on the output. True if the mirror is on.
-    pub(crate) fn prepare(&mut self, small: (u32, u32), scale: u32, linear: bool) -> bool {
+    pub(crate) fn prepare(&mut self, small: (u32, u32), scale: u32, unit: u32, linear: bool) -> bool {
         let g = &mut self.globals;
         g.params[2] = small.0 as f32;
         g.params[3] = small.1 as f32;
         g.post[3][0] = linear as u32 as f32;
         g.post[3][2] = scale as f32;
+        g.post[3][3] = unit as f32;
         let mirror = g.mirrored();
         match mirror {
             Some(m) => g.mirror_proj = g.view_proj * m,
@@ -561,11 +562,16 @@ pub(crate) fn err<E: std::fmt::Display>(what: &str) -> impl Fn(E) -> String + '_
     move |e| format!("{what}: {e}")
 }
 
-/// Size of the small picture, and how many times larger the output is. Whole numbers keep every pixel
-/// square and the same size.
-pub(crate) fn small_picture(w: u32, h: u32) -> ((u32, u32), u32) {
-    let scale = ((h as f32 / 270.0).round() as u32).max(1);
-    ((w.div_ceil(scale), h.div_ceil(scale)), scale)
+/// How many rows the small picture has, more or less, if nobody asks for something else.
+pub(crate) const LINES: u32 = 270;
+
+/// Size of the small picture, how many times larger the output is, and how many pixels of the small picture one of the
+/// interface is. Whole numbers keep every pixel square and the same size.
+pub(crate) fn small_picture(w: u32, h: u32, lines: u32) -> ((u32, u32), u32, u32) {
+    let times = |h: u32, lines: u32| ((h as f32 / lines as f32).round() as u32).max(1);
+    let scale = times(h, lines.max(60));
+    let small = (w.div_ceil(scale), h.div_ceil(scale));
+    (small, scale, times(small.1, LINES))
 }
 
 /// For each texture layer, whether it has no holes. The shader cuts away what has less than half the

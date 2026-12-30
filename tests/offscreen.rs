@@ -403,3 +403,30 @@ fn filters_of_your_own() {
     f.globals.set_filter(Filter::None, 1.0);
     g.draw(&mut f, true).unwrap().unwrap();
 }
+
+#[test]
+fn a_finer_picture_shows_more_and_keeps_the_interface() {
+    let mut g = gfx();
+    let mut draw = |lines: u32| {
+        g.set_lines(lines).unwrap();
+        let mut f = Frame::default();
+        // Corners go to whole pixels, so in the usual picture nothing is left of a line as thin as this.
+        f.solid.extend([[-0.5, 0.503], [0.5, 0.503], [0.5, 0.501], [-0.5, 0.503], [0.5, 0.501], [-0.5, 0.501]].map(|[x, y]| Vertex {
+            pos: [x, y, 0.5], uv: [0.1; 2], tex: font::WHITE | EMISSIVE, color: [1.0, 0.0, 0.0, 1.0],
+        }));
+        f.overlay(g.ui_size()).rect(200.0, 100.0, 40.0, 20.0, [0.0, 1.0, 0.0, 1.0]);
+        let px = g.draw(&mut f, true).unwrap().unwrap();
+        (g.small_size(), g.ui_size(), px)
+    };
+    let (usual, fine, back) = (draw(270), draw(540), draw(270));
+    assert_eq!((usual.0, usual.1), ((480.0, 270.0), (480.0, 270.0)));
+    assert_eq!((fine.0, fine.1), ((960.0, 540.0), (480.0, 270.0)));
+    assert!(usual.2 == back.2, "270 rows look different after more of them");
+    for px in [&usual.2, &fine.2] {
+        let green = |x, y| at(px, x, y)[1] > 200;
+        assert!(green(402, 202) && green(477, 237) && !green(397, 220) && !green(483, 220) && !green(440, 197) && !green(440, 243));
+    }
+    // How many rows of the output the line covers.
+    let rows = |px: &[u8]| (380..430).filter(|&y| at(px, 480, y)[0] > 100).count();
+    assert_eq!((rows(&usual.2), rows(&fine.2)), (0, 1));
+}

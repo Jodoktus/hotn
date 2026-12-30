@@ -675,7 +675,7 @@ impl Frame {
     }
 }
 
-/// Text and boxes, in pixels of the small picture. X goes right and Y goes down from the top left corner.
+/// Text and boxes, in pixels of the interface: about 270 from top to bottom. X goes right and Y goes down from the top left corner.
 #[wasm_bindgen]
 pub struct Ui {
     frame: Rc<RefCell<gfx::Frame>>,
@@ -757,6 +757,7 @@ struct Waiting {
     textures: Option<Vec<Vec<u8>>>,
     filters: Vec<String>,
     level: Option<Rc<mesh::Level>>,
+    lines: Option<u32>,
 }
 
 /// The renderer.
@@ -785,6 +786,13 @@ impl Gfx {
         }
         self.waiting.borrow_mut().textures = Some(all);
         Ok(font::COUNT as u32)
+    }
+
+    /// How many rows of pixels the picture has, more or less. It is 270 at first, for the look of old consoles. More show
+    /// finer things, and cost more. Text stays about as large as before.
+    #[wasm_bindgen(js_name = setLines)]
+    pub fn set_lines(&self, lines: u32) {
+        self.waiting.borrow_mut().lines = Some(lines);
     }
 
     /// Adds a filter of your own, and returns what to give to `frame.setFilter`. It is WGSL code with a function
@@ -1144,7 +1152,7 @@ impl Input {
         self.0.borrow().wasd().to_array().to_vec()
     }
 
-    /// In pixels of the small picture.
+    /// In pixels of the interface.
     #[wasm_bindgen(getter)]
     pub fn mouse(&self) -> Vec<f32> {
         self.0.borrow().mouse().to_array().to_vec()
@@ -1243,7 +1251,7 @@ impl Context {
         self.now.seconds.get()
     }
 
-    /// Width and height of the small picture, in pixels.
+    /// Width and height of the interface, in its pixels. The mouse uses them, too.
     #[wasm_bindgen(getter)]
     pub fn size(&self) -> Vec<f32> {
         let (w, h) = self.now.size.get();
@@ -1281,6 +1289,9 @@ struct Shell {
 /// Loads what was asked for since the last time.
 fn load(waiting: &RefCell<Waiting>, gfx: &mut gfx::Gfx) -> Result<(), String> {
     let w = waiting.take();
+    if let Some(n) = w.lines {
+        gfx.set_lines(n)?;
+    }
     if let Some(t) = w.textures {
         gfx.load_textures(&t)?;
     }

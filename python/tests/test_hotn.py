@@ -47,6 +47,18 @@ class Pictures(unittest.TestCase):
         frame.overlay(self.gfx.size).center(20, 2, (1, 1, 1, 1), "hello")
         self.assertNotEqual(before, self.gfx.picture(frame))
 
+    def test_finer_pictures(self):
+        gfx = Gfx(960, 540)
+        size = gfx.size
+        gfx.set_lines(540)
+        self.assertEqual((size, gfx.size), ((480, 270), (480, 270)))
+        frame = Frame()
+        frame.look(Camera((0, 0, 4), (0.3, 0.2, 0)), gfx.size)
+        frame.shapes(Light.day()).block((0, 0, 0), (1, 1, 1), WHITE, (1, 0.1, 0.1))
+        fine = gfx.picture(frame)
+        gfx.set_lines(270)
+        self.assertNotEqual(fine, gfx.picture(frame))
+
     def test_filters(self):
         frame = Frame()
         frame.look(Camera((0, 0, 4), (0, 0, 0)), self.gfx.size)

@@ -42,6 +42,7 @@ struct Sized {
     extent: vk::Extent2D,
     small: vk::Extent2D,
     scale: u32,
+    unit: u32,
     color: Option<Image>,
     depth: Option<Image>,
     scene_fb: vk::Framebuffer,
@@ -96,6 +97,7 @@ pub struct Gfx {
     /// For each texture layer, whether it has no holes.
     solid_layers: Vec<bool>,
     want: (u32, u32),
+    lines: u32,
     vsync: bool,
     dirty: bool,
     /// What the graphics card is called.
@@ -348,7 +350,7 @@ impl Gfx {
                 scene_pass, post_pass, glow_pass, shadow_pass, shadow: None, shadow_fb: vk::Framebuffer::null(), set_layout, pipe_layout, desc_pool, sampler, pipes,
                 frames: vec![], frame_ix: 0, sized: Sized::default(), atlas: None,
                 static_vb: None, static_ib: None, chunks: Chunks::default(), solid_layers: vec![],
-                want: size, vsync, dirty: false, gpu_name,
+                want: size, lines: LINES, vsync, dirty: false, gpu_name,
             };
             gfx.make_frames()?;
             gfx.make_shadow(shadow_format)?;
@@ -375,9 +377,29 @@ impl Gfx {
         Ok(crate::filter::Filter::Own((self.pipes.len() - pipe::OWN - 1) as u32))
     }
 
-    /// Width and height of the small picture in pixels. Interface coordinates use this.
+    /// Width and height of the small picture in pixels.
     pub fn small_size(&self) -> (f32, f32) {
         (self.sized.small.width as f32, self.sized.small.height as f32)
+    }
+
+    /// Width and height of the interface, which text, boxes and the mouse use. It is the same as `small_size`, unless
+    /// [`Gfx::set_lines`] made the picture finer.
+    pub fn ui_size(&self) -> (f32, f32) {
+        let ((w, h), unit) = (self.small_size(), self.sized.unit.max(1) as f32);
+        (w / unit, h / unit)
+    }
+
+    /// How many rows of pixels the small picture has, more or less. It is 270 at first, for the look of old consoles. More
+    /// show finer things, and cost more. As pixels stay square, a window 1080 high can have 270, 360, 540 or 1080 of them.
+    ///
+    /// Text and the rest of the interface stay about as large as before: positions there are in pixels of
+    /// [`Gfx::ui_size`].
+    pub fn set_lines(&mut self, lines: u32) -> R<()> {
+        if lines == self.lines {
+            return Ok(());
+        }
+        self.lines = lines;
+        unsafe { self.make_sized() }
     }
 
     /// Tells it the new size of the window, in real pixels.
@@ -610,7 +632,7 @@ impl Gfx {
             offscreen = Some(i);
         }
 
-        let ((width, height), scale) = small_picture(extent.width, extent.height);
+        let ((width, height), scale, unit) = small_picture(extent.width, extent.height, self.lines);
         let small = vk::Extent2D { width, height };
         let color = || self.image(small.width, small.height, 1, 1, COLOR,
             attach | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR, false);
@@ -620,7 +642,7 @@ impl Gfx {
         let scene_fb = self.framebuffer(self.scene_pass, &[color.view, depth.view], small)?;
         let mirror_fb = self.framebuffer(self.scene_pass, &[mirror_color.view, mirror_depth.view], small)?;
         self.blank(self.scene_pass, mirror_fb, small, &[vk::ClearValue::default(), FAR])?;
-        let tiny = vk::Extent2D { width: small.width.div_ceil(4), height: small.height.div_ceil(4) };
+        let tiny = vk::Extent2D { width: small.width.div_ceil(4 * unit), height: small.height.div_ceil(4 * unit) };
         let (mut glow, mut glow_fbs) = (vec![], vec![]);
         for binding in [6, 7] {
             let i = self.image(tiny.width, tiny.height, 1, 1, COLOR,
@@ -640,7 +662,7 @@ impl Gfx {
         self.write_image(3, color.view);
         self.write_image(5, mirror_color.view);
         self.sized = Sized {
-            extent, small, scale, color: Some(color), depth: Some(depth), scene_fb,
+            extent, small, scale, unit, color: Some(color), depth: Some(depth), scene_fb,
             mirror_color: Some(mirror_color), mirror_depth: Some(mirror_depth), mirror_fb, glow, glow_fbs, tiny,
             out_images, out_views, out_fbs, rendered, offscreen,
         };
@@ -791,7 +813,7 @@ impl Gfx {
 
             let s = &self.sized;
             let small = (s.small.width, s.small.height);
-            let mirror = frame.prepare(small, s.scale, self.out_linear);
+            let mirror = frame.prepare(small, s.scale, s.unit, self.out_linear);
             std::ptr::copy_nonoverlapping(&frame.globals as *const _ as *const u8, f.uniforms.map, size_of::<Globals>());
             let Packed { ui, gun, gun_add, solid, add, blend } = frame.pack(|first, list| {
                 std::ptr::copy_nonoverlapping(list.as_ptr(), (f.vertices.map as *mut Vertex).add(first), list.len());

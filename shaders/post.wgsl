@@ -19,7 +19,7 @@ struct Globals {
     // [0] colour split, scanlines, tearing, block size
     // [1] noise, roll, hurt, fade to black
     // [2] tint rgb, tint amount
-    // [3] output needs linear colour, brightness, scale, unused
+    // [3] output needs linear colour, brightness, scale, how many pixels of the picture one of the interface is
     post: array<vec4<f32>, 4>,
     sun_proj: mat4x4<f32>,
     sun: vec4<f32>,
@@ -58,20 +58,21 @@ fn fetch(p: vec2<f32>) -> vec3<f32> {
     return textureLoad(picture, vec2<i32>(q), 0).rgb;
 }
 
-/// What is bright enough to glow, averaged over 4x4 pixels. The interface lowers the alpha, and does not glow.
+/// What is bright enough to glow, averaged over 4x4 pixels, or more in a finer picture. The interface lowers the alpha, and does not glow.
 @fragment
 fn fs_bright(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let corner = vec2<i32>(frag.xy) * 4;
+    let cell = 4 * i32(g.post[3].w);
+    let corner = vec2<i32>(frag.xy) * cell;
     let last = vec2<i32>(g.params.zw) - 1;
     var sum = vec3<f32>(0.0);
-    for (var y = 0; y < 4; y++) {
-        for (var x = 0; x < 4; x++) {
+    for (var y = 0; y < cell; y++) {
+        for (var x = 0; x < cell; x++) {
             let c = textureLoad(picture, min(corner + vec2<i32>(x, y), last), 0);
             let top = max(c.r, max(c.g, c.b));
             sum += c.rgb * c.a * max(top - g.bloom.y, 0.0) / max(top * (1.0 - g.bloom.y), 1e-3);
         }
     }
-    return vec4<f32>(sum / 16.0, 1.0);
+    return vec4<f32>(sum / f32(cell * cell), 1.0);
 }
 
 /// Weight of a pixel `k` steps away. All thirteen add up to one.
@@ -102,7 +103,7 @@ fn fs_down(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 /// The glow at a pixel of the picture, blended between the four nearest.
 fn glow_at(p: vec2<f32>) -> vec3<f32> {
     let q = clamp(p, vec2<f32>(0.0), g.params.zw - 1.0);
-    let at = (q + 0.5) / 4.0 - 0.5;
+    let at = (q + 0.5) / (4.0 * g.post[3].w) - 0.5;
     let i = vec2<i32>(floor(at));
     let f = fract(at);
     let last = vec2<i32>(textureDimensions(glow)) - 1;
@@ -135,22 +136,26 @@ fn shown(px: vec2<f32>) -> vec3<f32> {
     let roll = g.post[1].y;
     if roll > 0.0 { p.y = (p.y + floor(roll * res.y)) % res.y; }
 
+    let unit = g.post[3].w;
     let tear = g.post[0].z;
     if tear > 0.0 {
         let tick = floor(t * 12.0);
-        let band = floor(p.y / 9.0);
+        let band = floor(p.y / (9.0 * unit));
         if hash(vec2<f32>(band, tick)) < tear * 0.35 {
-            p.x += floor((hash(vec2<f32>(tick, band + 7.0)) - 0.5) * 60.0 * tear);
+            p.x += floor((hash(vec2<f32>(tick, band + 7.0)) - 0.5) * 60.0 * tear) * unit;
         }
-        let block = floor(p / vec2<f32>(24.0, 12.0));
+        let block = floor(p / (vec2<f32>(24.0, 12.0) * unit));
         if hash(block + tick * 1.7) < tear * 0.05 {
-            p += floor((vec2<f32>(hash(block + 3.0), hash(block + 9.0)) - 0.5) * 80.0);
+            p += floor((vec2<f32>(hash(block + 3.0), hash(block + 9.0)) - 0.5) * 80.0) * unit;
         }
     }
-    let block_size = max(1.0, floor(g.post[0].w));
-    if block_size > 1.0 { p = floor(p / block_size) * block_size; }
+    var block_size = floor(g.post[0].w);
+    if block_size > 1.0 {
+        block_size *= unit;
+        p = floor(p / block_size) * block_size;
+    }
 
-    let split = floor(g.post[0].x * 5.0 + 0.5);
+    let split = floor(g.post[0].x * 5.0 + 0.5) * unit;
     var c = fetch(p);
     if split > 0.0 {
         c.r = fetch(p + vec2<f32>(split, 0.0)).r;
@@ -191,8 +196,8 @@ fn screen_scale() -> f32 { return g.post[3].z; }
 /// What `set_time` was given.
 fn seconds() -> f32 { return g.cam.w; }
 
-/// What `set_filter_size` was given, or `normal` if it was not used.
-fn size_or(normal: f32) -> f32 { return select(normal, g.look[0].z, g.look[0].z > 0.0); }
+/// What `set_filter_size` was given, or `normal` if it was not used. A finer picture has more pixels in the same size.
+fn size_or(normal: f32) -> f32 { return select(normal, g.look[0].z, g.look[0].z > 0.0) * g.post[3].w; }
 
 /// What `set_filter_values` was given.
 fn values() -> vec4<f32> { return g.look[1]; }

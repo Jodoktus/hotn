@@ -110,7 +110,7 @@ impl Globals {
         self.look[0][1] = strength.clamp(0.0, 1.0);
     }
 
-    /// How large the letters, dots or squares of the filter are, in pixels of the small picture. [`Filter`] says what is
+    /// How large the letters, dots or squares of the filter are, in pixels of the interface. [`Filter`] says what is
     /// normal for each. 0 goes back to that.
     pub fn set_filter_size(&mut self, size: f32) {
         self.look[0][2] = size.max(0.0);

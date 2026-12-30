@@ -243,16 +243,17 @@ pub fn cone(out: &mut Vec<Vertex>, eye: Vec3, tip: Vec3, dir: Vec3, length: f32,
     }
 }
 
-/// Interface drawing, in pixels of the small picture.
+/// Interface drawing, in pixels of the interface. Those are the pixels of the small picture, unless
+/// [`Gfx::set_lines`](crate::gfx::Gfx::set_lines) made it finer.
 ///
-/// X goes right and Y goes down from the top left corner. The picture is about 270 pixels high, whatever the size of
+/// X goes right and Y goes down from the top left corner. There are about 270 pixels from top to bottom, whatever the size of
 /// the window. Get one from [`Frame::overlay`].
 pub struct Ui<'a> {
     /// Where the triangles go.
     pub out: &'a mut Vec<Vertex>,
-    /// Width of the small picture.
+    /// Width of the interface.
     pub w: f32,
-    /// Height of the small picture.
+    /// Height of the interface.
     pub h: f32,
 }
 

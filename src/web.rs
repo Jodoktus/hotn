@@ -29,6 +29,7 @@ struct Pipes {
 struct Sized {
     small: (u32, u32),
     scale: u32,
+    unit: u32,
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
     mirror_color: wgpu::TextureView,
@@ -68,6 +69,7 @@ pub struct Gfx {
     chunks: Chunks,
     solid_layers: Vec<bool>,
     want: (u32, u32),
+    lines: u32,
     dirty: bool,
     stretched: bool,
     /// What the graphics card is called.
@@ -91,11 +93,11 @@ fn picture(dev: &wgpu::Device, (width, height): (u32, u32), format: wgpu::Textur
 }
 
 impl Sized {
-    fn new(dev: &wgpu::Device, w: u32, h: u32) -> Sized {
-        let (small, scale) = small_picture(w, h);
-        let tiny = (small.0.div_ceil(4), small.1.div_ceil(4));
+    fn new(dev: &wgpu::Device, w: u32, h: u32, lines: u32) -> Sized {
+        let (small, scale, unit) = small_picture(w, h, lines);
+        let tiny = (small.0.div_ceil(4 * unit), small.1.div_ceil(4 * unit));
         Sized {
-            small, scale,
+            small, scale, unit,
             color: picture(dev, small, COLOR, true),
             depth: picture(dev, small, DEPTH, false),
             mirror_color: picture(dev, small, COLOR, true),
@@ -216,9 +218,9 @@ impl Gfx {
             shadow: picture(&dev, (SHADOW_SIZE, SHADOW_SIZE), DEPTH, true),
             atlas: upload_textures(&dev, &queue, &layers),
             solid_layers: without_holes(&layers),
-            sized: Sized::new(&dev, 1, 1),
+            sized: Sized::new(&dev, 1, 1, LINES),
             surface, config, layouts, groups: vec![], uniforms, vertices, sampler, nearer, level: None, chunks: Chunks::default(),
-            want: size, dirty: true, stretched: false, gpu_name, dev, queue,
+            want: size, lines: LINES, dirty: true, stretched: false, gpu_name, dev, queue,
         };
         gfx.bind();
         gfx.make_sized();
@@ -234,7 +236,7 @@ impl Gfx {
         Ok(crate::filter::Filter::Own(self.own.len() as u32 - 1))
     }
 
-    /// Width and height of the small picture in pixels. Interface coordinates use this.
+    /// Width and height of the small picture in pixels.
     pub fn small_size(&self) -> (f32, f32) {
         (self.sized.small.0 as f32, self.sized.small.1 as f32)
     }
@@ -245,6 +247,27 @@ impl Gfx {
     pub fn set_stretched(&mut self, stretched: bool) {
         self.dirty |= stretched != self.stretched;
         self.stretched = stretched;
+    }
+
+    /// Width and height of the interface, which text, boxes and the mouse use. It is the same as `small_size`, unless
+    /// [`Gfx::set_lines`] made the picture finer.
+    pub fn ui_size(&self) -> (f32, f32) {
+        let ((w, h), unit) = (self.small_size(), self.sized.unit.max(1) as f32);
+        (w / unit, h / unit)
+    }
+
+    /// How many rows of pixels the small picture has, more or less. It is 270 at first, for the look of old consoles. More
+    /// show finer things, and cost more. As pixels stay square, a window 1080 high can have 270, 360, 540 or 1080 of them.
+    ///
+    /// Text and the rest of the interface stay about as large as before: positions there are in pixels of
+    /// [`Gfx::ui_size`].
+    pub fn set_lines(&mut self, lines: u32) -> R<()> {
+        if lines != self.lines {
+            self.lines = lines;
+            self.dirty = true;
+            self.make_sized();
+        }
+        Ok(())
     }
 
     /// Tells it the new size of the window, in real pixels.
@@ -265,7 +288,7 @@ impl Gfx {
         if w == 0 || h == 0 {
             return;
         }
-        self.sized = Sized::new(&self.dev, w, h);
+        self.sized = Sized::new(&self.dev, w, h, self.lines);
         let mut out = (w, h);
         if self.stretched && self.sized.scale > 2 {
             // Two pixels for each one of the small picture are enough, also for the scanlines.
@@ -354,7 +377,7 @@ impl Gfx {
         let screen = out.texture.create_view(&Default::default());
 
         let s = &self.sized;
-        let mirror = frame.prepare(s.small, s.scale, self.config.format.is_srgb());
+        let mirror = frame.prepare(s.small, s.scale, s.unit, self.config.format.is_srgb());
         self.queue.write_buffer(&self.uniforms, 0, bytes(std::slice::from_ref(&frame.globals)));
         let at = frame.pack(|first, list| {
             if !list.is_empty() {

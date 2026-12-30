@@ -80,7 +80,7 @@ class Context:
         """Seconds since the last frame, at most 0.1. Multiply speeds by it."""
     @property
     def size(self) -> tuple[float, float]:
-        """Width and height of the small picture, in pixels."""
+        """Width and height of the interface, in its pixels. The mouse uses them, too."""
     def look(self, camera: Camera) -> None:
         """Takes this frame from `camera`, and hears from there, too. Call it before glows, beams and liquids."""
     def ui(self) -> Ui:
@@ -101,7 +101,7 @@ class Input:
         """Where WASD and the arrow keys want to go: to the right, and ahead. Never longer than 1."""
     @property
     def mouse(self) -> tuple[float, float]:
-        """In pixels of the small picture."""
+        """In pixels of the interface."""
     @property
     def mouse_moved(self) -> tuple[float, float]:
         """How far it went since the last frame."""
@@ -125,9 +125,12 @@ class Gfx:
     def __new__(cls, width: int, height: int) -> Gfx: ...
     @property
     def size(self) -> tuple[float, float]:
-        """Width and height of the small picture, for `Frame.look` and `Frame.overlay`."""
+        """Width and height of the interface, for `Frame.look` and `Frame.overlay`."""
     @property
     def gpu_name(self) -> str: ...
+    def set_lines(self, lines: int) -> None:
+        """How many rows of pixels the picture has, more or less. It is 270 at first, for the look of old consoles. More
+        show finer things, and cost more. Text stays about as large as before."""
     def load_textures(self, textures: Sequence[bytes]) -> int:
         """Loads textures from `hotn.texture`, and returns the number of the first. Replaces those from before."""
     def add_filter(self, code: str) -> int:
@@ -243,7 +246,7 @@ class Level:
 
 @final
 class Ui:
-    """Text and boxes, in pixels of the small picture. X goes right and Y goes down from the top left corner."""
+    """Text and boxes, in pixels of the interface: about 270 from top to bottom. X goes right and Y goes down from the top left corner."""
 
     @property
     def w(self) -> float: ...
