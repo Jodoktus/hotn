@@ -352,8 +352,10 @@ fn every_frame(world: &mut World, frame: &mut Frame, walk: Vec3, jump: bool, sec
 }
 ```
 
-- A `Body` is a ball or an upright capsule. Players climb steps up to `climb`, stand still on gentle slopes and slide
-  along walls. Balls roll, bounce, and turn by themselves: draw them with `turn`.
+- A `Body` is a ball or an upright capsule. Players climb steps up to `climb`, stand still on gentle slopes, stay on
+  the ground when they walk down a slope or a step that is not higher than `climb`, and slide along walls. Balls
+  roll, bounce, and turn by themselves: draw them with `turn`.
+- Bodies push each other apart, but never into the level: a ball between a player and a wall stops the player.
 - Fast bodies move in small steps, so they do not jump through thin walls. A *moving* thing that travels more than a
   body's radius in one frame can still end up around it.
 - Everything in the level mesh is solid, also parts that have fallen to ruin. For things

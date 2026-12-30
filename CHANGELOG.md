@@ -5,6 +5,11 @@
 - Faster, with the same results: shapes, text and `World::step` take about half the time, and balls and crowds of bodies
   much less. Water and pictures without a window are faster, too. In Python and JavaScript, calls that take points and
   colours cost less.
+- Bodies are no longer squeezed through walls and floors by other bodies. Whoever pushes has to stop.
+- Players stay on the ground when they walk down slopes and stairs, so `grounded` stays true and `jump` works there.
+- One small, fast body no longer slows the whole world down.
+- Balls in a pile sink into each other less and are calmer. That costs some of the time saved above: 1000 balls take
+  about half as long as in 0.4.0, 100 balls as long as before.
 - `Gfx::picture_with` hands you the pixels without copying them, for videos.
 - `cargo run --release --example api` times the calls that fill a frame and move bodies.
 
