@@ -27,9 +27,10 @@
 //! is about 580 drops of 12 cm. A few thousand at once are fine.
 use crate::collide::{Body, Triangle, World};
 use crate::font::WHITE;
-use crate::gfx::{Frame, Vertex, EMISSIVE, LIQUID, SOFT};
+use crate::gfx::{Frame, Vertex, EMISSIVE, LIQUID, REFLECTS, SOFT};
 use crate::mesh::Light;
 use glam::{IVec3, Vec3};
+use std::collections::BTreeMap;
 
 /// How far drops feel each other, in drops.
 const REACH: f32 = 2.0;
@@ -50,6 +51,9 @@ pub struct Liquid {
     pub foam: f32,
     /// How thick it is, from 0 for water to 1 for honey.
     pub thick: f32,
+    /// How much its top mirrors what is around, from 0 for not at all to 1. Slanted views show more. All liquids in
+    /// a frame share one height for this, that of the largest and nearest top. It draws the scene once more.
+    pub reflective: f32,
     /// Shines by itself, and ignores lights.
     pub glows: bool,
     /// Kilograms in a cubic metre. What is lighter swims.
@@ -82,7 +86,7 @@ struct Drop {
 }
 
 impl Liquid {
-    /// Clear blue water. It can go anywhere between the corners `min` and `max`, and flows around the level of
+    /// Clear blue water that reflects. It can go anywhere between the corners `min` and `max`, and flows around the level of
     /// `world`. What gets out of there is gone. `drop` is the size of a drop in metres.
     pub fn water(world: &World, min: Vec3, max: Vec3, drop: f32) -> Liquid {
         let size = drop.max(0.01);
@@ -98,20 +102,20 @@ impl Liquid {
         // At the top and along walls some neighbours are missing, so a little less keeps the volume.
         rest *= 0.88;
         Liquid {
-            color: Vec3::new(0.06, 0.38, 0.66), cloudy: 0.68, foam: 0.7, thick: 0.0, glows: false, weight: 1000.0, gravity: 9.81, limit: 4000, size, min, max,
+            color: Vec3::new(0.06, 0.38, 0.66), cloudy: 0.68, foam: 0.7, thick: 0.0, reflective: 0.8, glows: false, weight: 1000.0, gravity: 9.81, limit: 4000, size, min, max,
             drops: vec![], walls: Walls::new(world, min, max, size * REACH), rest, left: 0.0, due: 0.0, out: 0, seed: 1,
         }
     }
 
     /// Thick green slime. The rest is as with [`Liquid::water`].
     pub fn slime(world: &World, min: Vec3, max: Vec3, drop: f32) -> Liquid {
-        Liquid { color: Vec3::new(0.22, 0.80, 0.12), cloudy: 0.82, foam: 0.0, thick: 0.55, ..Liquid::water(world, min, max, drop) }
+        Liquid { color: Vec3::new(0.22, 0.80, 0.12), cloudy: 0.82, foam: 0.0, thick: 0.55, reflective: 0.0, ..Liquid::water(world, min, max, drop) }
     }
 
     /// Glowing lava, slow and heavy. The rest is as with [`Liquid::water`]. Put a lamp above it to light what is
     /// around.
     pub fn lava(world: &World, min: Vec3, max: Vec3, drop: f32) -> Liquid {
-        Liquid { color: Vec3::new(1.9, 0.42, 0.05), cloudy: 1.0, foam: 0.0, thick: 0.75, glows: true, weight: 2500.0, ..Liquid::water(world, min, max, drop) }
+        Liquid { color: Vec3::new(1.9, 0.42, 0.05), cloudy: 1.0, foam: 0.0, thick: 0.75, reflective: 0.0, glows: true, weight: 2500.0, ..Liquid::water(world, min, max, drop) }
     }
 
     /// Fills the box between two corners. Walls inside of it are not looked at, so choose a free place.
@@ -336,7 +340,7 @@ impl Liquid {
     /// side away from all lamps, as in [`Frame::shapes`].
     pub fn draw(&self, frame: &mut Frame, light: Light) {
         let eye = Vec3::from_slice(&frame.globals.cam[..3]);
-        let tex = WHITE | LIQUID | SOFT | if self.glows { EMISSIVE } else { 0 };
+        let tex = WHITE | LIQUID | SOFT | if self.glows { EMISSIVE } else { 0 } | ((self.reflective.clamp(0.0, 1.0) * 255.0).round() as u32) << REFLECTS;
         let corner = |(pos, n, foam): (Vec3, Vec3, f32)| {
             let shade = if self.glows { Vec3::ONE } else { light.at(n) };
             let foam = foam * self.foam;
@@ -349,6 +353,13 @@ impl Liquid {
             order.push((middle.distance_squared(eye), faces.len()));
             faces.push(t);
         });
+        if tex >> REFLECTS != 0 {
+            if let Some((height, much)) = top(&faces, self.size, eye) {
+                if much > frame.globals.pool[1] {
+                    frame.globals.pool = [height, much, 0.0, 0.0];
+                }
+            }
+        }
         order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         frame.blend.extend(order.iter().flat_map(|f| faces[f.1]).map(corner));
     }
@@ -458,6 +469,27 @@ impl Liquid {
             }
         }
     }
+}
+
+/// How high most of the skin lies that faces up, and how large that looks from `eye`. Skin at other heights, as on what
+/// ran over, does not count.
+fn top(faces: &[[(Vec3, Vec3, f32); 3]], size: f32, eye: Vec3) -> Option<(f32, f32)> {
+    // For each layer as thick as a drop, how much there is, and that times the height.
+    let mut layers = BTreeMap::<i32, (f32, f32)>::new();
+    for [a, b, c] in faces.iter().map(|t| t.map(|p| p.0)) {
+        let (across, middle) = ((b - a).cross(c - a), (a + b + c) / 3.0);
+        if across.y > 0.8 * across.length() {
+            let much = across.y / middle.distance_squared(eye).max(1.0);
+            let l = layers.entry((middle.y / size).floor() as i32).or_default();
+            *l = (l.0 + much, l.1 + much * middle.y);
+        }
+    }
+    // Two layers together, because a top can lie right between them.
+    let both = |i: &i32| {
+        let (a, b) = (layers[i], layers.get(&(i + 1)).copied().unwrap_or_default());
+        (a.0 + b.0, a.1 + b.1)
+    };
+    layers.keys().map(both).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(much, sum)| (sum / much, much))
 }
 
 /// How much a neighbour counts, at 0 to 1 times the reach.
@@ -712,6 +744,21 @@ mod tests {
         let [light, heavy] = [w.bodies[0].pos.y, w.bodies[1].pos.y];
         assert!((light - top).abs() < 0.22, "swims at {light}, the water ends at {top}");
         assert!(heavy < 0.25, "sinks to {heavy}");
+    }
+
+    #[test]
+    fn the_largest_top_reflects() {
+        let square = |y: f32, half: f32| {
+            let p = |x: f32, z: f32| (Vec3::new(x * half, y, z * half), Vec3::Y, 0.0);
+            [[p(-1.0, 1.0), p(1.0, 1.0), p(1.0, -1.0)], [p(-1.0, 1.0), p(1.0, -1.0), p(-1.0, -1.0)]]
+        };
+        let eye = Vec3::Y * 5.0;
+        // A pool, and a puddle that ran over from it.
+        let (height, _) = top(&[square(1.0, 1.0), square(0.0, 0.5)].concat(), 0.1, eye).unwrap();
+        assert!((height - 1.0).abs() < 1e-4, "{height}");
+        // What faces down does not count.
+        let under = square(1.0, 1.0).map(|[a, b, c]| [a, c, b]);
+        assert_eq!(top(&under, 0.1, eye), None);
     }
 
     #[test]

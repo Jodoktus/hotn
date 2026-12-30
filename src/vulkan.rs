@@ -27,6 +27,9 @@ struct PerFrame {
     uniforms: Buffer,
     vertices: Buffer,
     set: vk::DescriptorSet,
+    /// For what a liquid reflects: the same with another mirror plane.
+    pool_uniforms: Buffer,
+    pool_set: vk::DescriptorSet,
 }
 
 struct Window {
@@ -48,6 +51,9 @@ struct Sized {
     mirror_color: Option<Image>,
     mirror_depth: Option<Image>,
     mirror_fb: vk::Framebuffer,
+    /// What a liquid reflects. It borrows the depth of the mirror.
+    pool_color: Option<Image>,
+    pool_fb: vk::Framebuffer,
     /// Two pictures a quarter of the size, to blur back and forth between.
     glow: Vec<Image>,
     glow_fbs: Vec<vk::Framebuffer>,
@@ -304,6 +310,7 @@ impl Gfx {
                 bind(5, vk::DescriptorType::SAMPLED_IMAGE),
                 bind(6, vk::DescriptorType::SAMPLED_IMAGE),
                 bind(7, vk::DescriptorType::SAMPLED_IMAGE),
+                bind(9, vk::DescriptorType::SAMPLED_IMAGE),
             ];
             let set_layout = dev
                 .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&binds), None)
@@ -312,11 +319,11 @@ impl Gfx {
             let pipe_layout = dev
                 .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts), None)
                 .map_err(err("pipeline layout"))?;
-            let n = FRAMES as u32;
+            let n = 2 * FRAMES as u32;
             let sizes = [
                 vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER, descriptor_count: n },
                 vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: n },
-                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 6 * n },
+                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 7 * n },
             ];
             let desc_pool = dev
                 .create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(n).pool_sizes(&sizes), None)
@@ -485,22 +492,25 @@ impl Gfx {
             let acquired = self.dev.create_semaphore(&Default::default(), None).map_err(err("semaphore"))?;
             let uniforms = self.buffer(size_of::<Globals>(), vk::BufferUsageFlags::UNIFORM_BUFFER, true)?;
             let vertices = self.buffer(MAX_DYNAMIC * size_of::<Vertex>(), vk::BufferUsageFlags::VERTEX_BUFFER, true)?;
-            let layouts = [self.set_layout];
-            let set = self.dev
+            let pool_uniforms = self.buffer(size_of::<Globals>(), vk::BufferUsageFlags::UNIFORM_BUFFER, true)?;
+            let layouts = [self.set_layout; 2];
+            let sets = self.dev
                 .allocate_descriptor_sets(
                     &vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.desc_pool).set_layouts(&layouts),
                 )
-                .map_err(err("descriptor set"))?[0];
-            let b = [vk::DescriptorBufferInfo { buffer: uniforms.buf, offset: 0, range: vk::WHOLE_SIZE }];
-            let s = [vk::DescriptorImageInfo::default().sampler(self.sampler)];
-            let writes = [
-                vk::WriteDescriptorSet::default().dst_set(set).dst_binding(0)
-                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&b),
-                vk::WriteDescriptorSet::default().dst_set(set).dst_binding(1)
-                    .descriptor_type(vk::DescriptorType::SAMPLER).image_info(&s),
-            ];
-            self.dev.update_descriptor_sets(&writes, &[]);
-            self.frames.push(PerFrame { cmd, fence, acquired, uniforms, vertices, set });
+                .map_err(err("descriptor set"))?;
+            for (set, uniforms) in sets.iter().zip([&uniforms, &pool_uniforms]) {
+                let b = [vk::DescriptorBufferInfo { buffer: uniforms.buf, offset: 0, range: vk::WHOLE_SIZE }];
+                let s = [vk::DescriptorImageInfo::default().sampler(self.sampler)];
+                let writes = [
+                    vk::WriteDescriptorSet::default().dst_set(*set).dst_binding(0)
+                        .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&b),
+                    vk::WriteDescriptorSet::default().dst_set(*set).dst_binding(1)
+                        .descriptor_type(vk::DescriptorType::SAMPLER).image_info(&s),
+                ];
+                self.dev.update_descriptor_sets(&writes, &[]);
+            }
+            self.frames.push(PerFrame { cmd, fence, acquired, uniforms, vertices, set: sets[0], pool_uniforms, pool_set: sets[1] });
         }
         Ok(())
     }
@@ -535,8 +545,8 @@ impl Gfx {
     unsafe fn write_image(&self, binding: u32, view: vk::ImageView) {
         let info = [vk::DescriptorImageInfo::default()
             .image_view(view).image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-        for f in &self.frames {
-            let w = vk::WriteDescriptorSet::default().dst_set(f.set).dst_binding(binding)
+        for set in self.frames.iter().flat_map(|f| [f.set, f.pool_set]) {
+            let w = vk::WriteDescriptorSet::default().dst_set(set).dst_binding(binding)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE).image_info(&info);
             self.dev.update_descriptor_sets(&[w], &[]);
         }
@@ -545,7 +555,7 @@ impl Gfx {
     unsafe fn drop_sized(&mut self) {
         let _ = self.dev.device_wait_idle();
         let s = std::mem::take(&mut self.sized);
-        for fb in s.out_fbs.iter().chain(&s.glow_fbs).chain([&s.scene_fb, &s.mirror_fb]) {
+        for fb in s.out_fbs.iter().chain(&s.glow_fbs).chain([&s.scene_fb, &s.mirror_fb, &s.pool_fb]) {
             self.dev.destroy_framebuffer(*fb, None);
         }
         for v in s.out_views {
@@ -554,7 +564,7 @@ impl Gfx {
         for r in s.rendered {
             self.dev.destroy_semaphore(r, None);
         }
-        for i in [s.color, s.depth, s.mirror_color, s.mirror_depth, s.offscreen].into_iter().flatten().chain(s.glow) {
+        for i in [s.color, s.depth, s.mirror_color, s.mirror_depth, s.pool_color, s.offscreen].into_iter().flatten().chain(s.glow) {
             self.free_image(i);
         }
     }
@@ -616,10 +626,12 @@ impl Gfx {
             attach | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR, false);
         let depth = || self.image(small.width, small.height, 1, 1, self.depth_format,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT, vk::ImageAspectFlags::DEPTH, false);
-        let (color, depth, mirror_color, mirror_depth) = (color()?, depth()?, color()?, depth()?);
+        let (color, depth, mirror_color, mirror_depth, pool_color) = (color()?, depth()?, color()?, depth()?, color()?);
         let scene_fb = self.framebuffer(self.scene_pass, &[color.view, depth.view], small)?;
         let mirror_fb = self.framebuffer(self.scene_pass, &[mirror_color.view, mirror_depth.view], small)?;
         self.blank(self.scene_pass, mirror_fb, small, &[vk::ClearValue::default(), FAR])?;
+        let pool_fb = self.framebuffer(self.scene_pass, &[pool_color.view, mirror_depth.view], small)?;
+        self.blank(self.scene_pass, pool_fb, small, &[vk::ClearValue::default(), FAR])?;
         let tiny = vk::Extent2D { width: small.width.div_ceil(4), height: small.height.div_ceil(4) };
         let (mut glow, mut glow_fbs) = (vec![], vec![]);
         for binding in [6, 7] {
@@ -639,9 +651,10 @@ impl Gfx {
         }
         self.write_image(3, color.view);
         self.write_image(5, mirror_color.view);
+        self.write_image(9, pool_color.view);
         self.sized = Sized {
             extent, small, scale, color: Some(color), depth: Some(depth), scene_fb,
-            mirror_color: Some(mirror_color), mirror_depth: Some(mirror_depth), mirror_fb, glow, glow_fbs, tiny,
+            mirror_color: Some(mirror_color), mirror_depth: Some(mirror_depth), mirror_fb, pool_color: Some(pool_color), pool_fb, glow, glow_fbs, tiny,
             out_images, out_views, out_fbs, rendered, offscreen,
         };
         self.dirty = false;
@@ -791,18 +804,22 @@ impl Gfx {
 
             let s = &self.sized;
             let small = (s.small.width, s.small.height);
-            let mirror = frame.prepare(small, s.scale, self.out_linear);
+            let flipped = frame.prepare(small, s.scale, self.out_linear);
             std::ptr::copy_nonoverlapping(&frame.globals as *const _ as *const u8, f.uniforms.map, size_of::<Globals>());
+            if flipped.1 {
+                std::ptr::copy_nonoverlapping(&frame.globals.at_pool() as *const _ as *const u8, f.pool_uniforms.map, size_of::<Globals>());
+            }
             let Packed { ui, gun, gun_add, solid, add, blend } = frame.pack(|first, list| {
                 std::ptr::copy_nonoverlapping(list.as_ptr(), (f.vertices.map as *mut Vertex).add(first), list.len());
             });
-            let plan = Plan::new(frame, &self.chunks, mirror, small);
+            let plan = Plan::new(frame, &self.chunks, flipped, small);
 
             let d = &self.dev;
             let cmd = f.cmd;
             d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).map_err(err("record"))?;
-            d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_layout, 0, &[f.set], &[]);
+            let look_at = |set| d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_layout, 0, &[set], &[]);
+            look_at(f.set);
             let fog = frame.globals.fog;
             let clears = [
                 vk::ClearValue { color: vk::ClearColorValue { float32: [fog[0], fog[1], fog[2], 1.0] } },
@@ -845,8 +862,10 @@ impl Gfx {
                 }
                 d.cmd_end_render_pass(cmd);
             }
-            if let Some(p) = &plan.mirror {
-                begin(self.scene_pass, s.mirror_fb, s.small, &clears, 0.1);
+            for (p, fb, set) in [(&plan.mirror, s.mirror_fb, f.set), (&plan.pool, s.pool_fb, f.pool_set)] {
+                let Some(p) = p else { continue };
+                look_at(set);
+                begin(self.scene_pass, fb, s.small, &clears, 0.1);
                 limit(p.area);
                 draw_level(pipe::MIRROR_LEVEL, &p.level);
                 bind(pipe::MIRROR_SOLID);
@@ -857,6 +876,7 @@ impl Gfx {
                 draw(add);
                 d.cmd_end_render_pass(cmd);
             }
+            look_at(f.set);
 
             begin(self.scene_pass, s.scene_fb, s.small, &clears, 0.1);
             draw_level(pipe::LEVEL, &plan.level);
@@ -946,6 +966,7 @@ impl Drop for Gfx {
                 self.dev.destroy_fence(f.fence, None);
                 self.dev.destroy_semaphore(f.acquired, None);
                 self.free_buffer(f.uniforms);
+                self.free_buffer(f.pool_uniforms);
                 self.free_buffer(f.vertices);
             }
             for b in [self.static_vb.take(), self.static_ib.take()].into_iter().flatten() {

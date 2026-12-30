@@ -1009,6 +1009,8 @@ fields! {
     cloudy set_cloudy: f32,
     foam set_foam: f32,
     thick set_thick: f32,
+    /// How much its top mirrors what is around, from 0 for not at all to 1.
+    reflective set_reflective: f32,
     glows set_glows: bool,
     weight set_weight: f32,
     gravity set_gravity: f32,

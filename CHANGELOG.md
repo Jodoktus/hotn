@@ -4,7 +4,9 @@
 
 - `Globals::set_filter` turns the picture into ASCII letters, comic dots, a blueprint and more. `Gfx::add_filter` adds
   filters of your own, written in WGSL. Both are in the Python and JavaScript packages, too.
-- `Globals` has a new field, `look`. If you fill in `Globals` without `Default`, set it to zeros.
+- Water reflects what is around it. `Liquid::reflective` says how much, for each liquid by itself, and 0 turns it off.
+  This draws the scene once more while such a liquid is in view.
+- `Globals` has new fields, `look`, `pool_proj` and `pool`. If you fill in `Globals` without `Default`, set them to zeros.
 
 ## 0.3.1
 

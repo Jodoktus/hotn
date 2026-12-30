@@ -22,6 +22,9 @@ struct Globals {
     light_dir: array<vec4<f32>, 24>, // where a spotlight points, cosine of its half angle. Zero for all round
     gloss: vec4<f32>,         // how much lights care about facing, highlights, their sharpness
     bloom: vec4<f32>,         // strength, brightness where it starts
+    look: array<vec4<f32>, 2>,
+    pool_proj: mat4x4<f32>,   // view_proj of the world mirrored at the top of a liquid
+    pool: vec4<f32>,          // height of that, 1 if it is on
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -29,6 +32,7 @@ struct Globals {
 @group(0) @binding(2) var atlas: texture_2d_array<f32>;
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
 @group(0) @binding(5) var mirrored: texture_2d<f32>;
+@group(0) @binding(9) var pooled: texture_2d<f32>;
 
 const LAYER_MASK: u32 = 1023u;
 const GUN: u32 = 1024u;      // drawn with the gun camera
@@ -40,6 +44,7 @@ const SOFT: u32 = 32768u;    // alpha is blended
 const SKY: u32 = 65536u;     // no fog
 const MIRROR: u32 = 131072u; // reflects where it lies on the mirror plane
 const LIQUID: u32 = 262144u; // the skin of a liquid, with its normal in uv
+const REFLECTS: u32 = 20u;  // from this bit on, eight of them say how much a liquid reflects
 
 struct In {
     @location(0) pos: vec3<f32>,
@@ -237,6 +242,34 @@ fn liquid(i: Out, eye: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(min(mix(col, g.fog.rgb, fog), vec3<f32>(4.0)), alpha);
 }
 
+/// Puts what a liquid reflects on top of its colour.
+fn reflecting(i: Out, c: vec4<f32>) -> vec4<f32> {
+    let strength = f32((i.tex >> REFLECTS) & 255u) / 255.0;
+    if strength <= 0.0 || g.pool.y <= 0.0 { return c; }
+    let away = g.cam.xyz - i.world;
+    let far = length(away);
+    let view = away / max(far, 1e-4);
+    let skin = normalize(i.normal + vec3<f32>(0.0, 1e-6, 0.0));
+    // The skin is made of drops, so it is bumpier than a real one.
+    let normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), skin, 0.35));
+    var ray = reflect(-view, normal);
+    ray.y = max(ray.y, 0.02);
+    // Where the ray ends is not known. On calm water that makes no difference, and on waves the picture bends
+    // as if everything were this far away.
+    let clip = g.pool_proj * vec4<f32>(i.world + ray * 2.5, 1.0);
+    if clip.w < 0.05 { return c; }
+    let size = g.params.zw;
+    let at = clamp((clip.xy / clip.w * 0.5 + 0.5) * size, vec2<f32>(0.0), size - 1.0);
+    let seen = textureLoad(pooled, vec2<i32>(at), 0).rgb;
+    // More at a slant, and nothing on the sides of a jet, because what those show is behind the camera.
+    let slant = pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 3.0);
+    let fog = clamp((far - g.params.x) / max(g.params.y - g.params.x, 0.01), 0.0, 1.0);
+    let k = strength * (0.3 + 0.7 * slant) * smoothstep(0.2, 0.7, skin.y) * (1.0 - fog);
+    // The reflection hides what is under the liquid, too.
+    let alpha = 1.0 - (1.0 - c.a) * (1.0 - k);
+    return vec4<f32>((c.rgb * c.a * (1.0 - k) + seen * k) / max(alpha, 1e-3), alpha);
+}
+
 fn hash3(p: vec3<f32>) -> f32 {
     var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
     q += dot(q, q.yzx + 33.33);
@@ -296,6 +329,7 @@ fn fs_shadow(i: Out) {
 @fragment
 fn fs(i: Out) -> @location(0) vec4<f32> {
     var c = shade(i, g.cam.xyz, 1.0);
+    if (i.tex & LIQUID) != 0u { return reflecting(i, c); }
     if (i.tex & MIRROR) != 0u && g.shine.x > 0.0 && abs(dot(g.mirror.xyz, i.world) + g.mirror.w) < 0.03 {
         var strength = g.shine.x;
         var at = vec2<i32>(i.clip.xy);

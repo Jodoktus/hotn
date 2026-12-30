@@ -303,7 +303,8 @@ Most fields have a method that fills them in. This is what is in them, for the r
 | `light_pos`, `light_col`, `light_dir` | Up to 24 lights. `add_light` and `add_spot` fill them in |
 | `gloss`, `bloom` | Set by `set_shading` and `set_bloom` |
 | `sun`, `sun_proj`, `mirror`, `shine` | Set by `set_sun` and `set_mirror` |
-| `mirror_proj` | `draw` fills it in |
+| `mirror_proj`, `pool_proj` | `draw` fills them in |
+| `pool` | Set by `Liquid::draw` |
 | `post[0]` | Colour split, scanlines, tearing, block size |
 | `post[1]` | Noise, roll, red edges, fade to black |
 | `post[2]` | Tint colour and amount |
@@ -381,6 +382,10 @@ fn every_frame(water: &mut Liquid, world: &mut World, frame: &mut Frame, seconds
 }
 ```
 
+- `reflective` is how much a liquid mirrors what is around, from 0 for not at all to 1. Water starts at 0.8, slime and
+  lava at 0. `set_mirror` is not needed, and stays free for the floor.
+- Reflections draw the scene once more while a liquid with them is in view. All liquids share one height for it, that of the
+  largest and nearest top, so in pools at other heights the picture is a little off.
 - `Liquid::slime` and `Liquid::lava` make the other two. Change `color`, `cloudy`, `thick`, `foam`, `glows` and `weight`
   for your own: honey is orange, thick and does not foam.
 - Lava glows, but it does not light up what is around it. Put a lamp above it.

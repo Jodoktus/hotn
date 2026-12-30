@@ -72,6 +72,9 @@ test("balls swim", () => {
   assert.ok(ball.foot[1] > 0.2);
   assert.ok(water.height(0.6, 0.6) > 0.4);
   assert.equal(water.height(9, 9), undefined);
+  assert.ok(water.reflective > 0);
+  water.reflective = 0;
+  assert.equal(water.reflective, 0);
   const frame = new Frame();
   frame.look(new Camera([0, 2, 4], [0, 0, 0]), [480, 270]);
   water.draw(frame, Light.day());

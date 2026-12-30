@@ -53,6 +53,8 @@ pub const SKY: u32 = 65536;
 pub const MIRROR: u32 = 131072;
 /// The skin of a [`Liquid`](crate::liquid::Liquid), which has its own shine. `uv` says which way it faces.
 pub const LIQUID: u32 = 262144;
+/// Eight bits of `tex` from this one on say how much a [`LIQUID`] reflects.
+pub(crate) const REFLECTS: u32 = 20;
 
 /// A corner of a triangle. Three in a row make one, counter-clockwise as seen from its front.
 #[repr(C)]
@@ -182,6 +184,10 @@ pub struct Globals {
     /// Which filter, its strength and its size, then four values for one of your own. `set_filter` and the methods
     /// next to it fill them in.
     pub look: [[f32; 4]; 2],
+    /// `Gfx::draw` fills this in.
+    pub pool_proj: Mat4,
+    /// The height that liquids reflect at, and how much of the picture is about them. `Liquid::draw` fills it in.
+    pub pool: [f32; 4],
 }
 
 impl Globals {
@@ -320,11 +326,20 @@ impl Globals {
         self.shine[3] = ripple.max(0.0);
     }
 
-    /// Flips the world over at the mirror plane. None if there is no mirror or the camera is behind it.
-    fn mirrored(&self) -> Option<Mat4> {
-        let [x, y, z, w] = self.mirror;
+    /// The top of the liquid that reflects, as a mirror plane.
+    pub(crate) fn pool_plane(&self) -> [f32; 4] {
+        [0.0, 1.0, 0.0, -self.pool[0]]
+    }
+
+    /// The same, but with the top of the liquid in place of the mirror, to draw what that reflects.
+    pub(crate) fn at_pool(&self) -> Globals {
+        Globals { mirror: self.pool_plane(), mirror_proj: self.pool_proj, ..*self }
+    }
+
+    /// Flips the world over at a plane. None if the camera is behind it.
+    fn mirrored(&self, [x, y, z, w]: [f32; 4]) -> Option<Mat4> {
         let n = Vec3::new(x, y, z);
-        if self.shine[0] <= 0.0 || n.dot(Vec3::new(self.cam[0], self.cam[1], self.cam[2])) + w <= 0.0 {
+        if n.dot(Vec3::new(self.cam[0], self.cam[1], self.cam[2])) + w <= 0.0 {
             return None;
         }
         let axis = |v: Vec3| (v - 2.0 * n.dot(v) * n).extend(0.0);
@@ -356,6 +371,8 @@ impl Default for Globals {
             gloss: [0.0; 4],
             bloom: [0.0; 4],
             look: [[0.0; 4]; 2],
+            pool_proj: Mat4::IDENTITY,
+            pool: [0.0; 4],
         }
     }
 }
@@ -473,19 +490,25 @@ impl Frame {
         self.globals = Globals::default();
     }
 
-    /// Fills in what depends on the output. True if the mirror is on.
-    pub(crate) fn prepare(&mut self, small: (u32, u32), scale: u32, linear: bool) -> bool {
+    /// Fills in what depends on the output. Says whether the mirror is on, and whether a
+    /// liquid reflects.
+    pub(crate) fn prepare(&mut self, small: (u32, u32), scale: u32, linear: bool) -> (bool, bool) {
         let g = &mut self.globals;
         g.params[2] = small.0 as f32;
         g.params[3] = small.1 as f32;
         g.post[3][0] = linear as u32 as f32;
         g.post[3][2] = scale as f32;
-        let mirror = g.mirrored();
+        let mirror = if g.shine[0] > 0.0 { g.mirrored(g.mirror) } else { None };
         match mirror {
             Some(m) => g.mirror_proj = g.view_proj * m,
             None => g.shine[0] = 0.0,
         }
-        mirror.is_some()
+        let pool = if g.pool[1] > 0.0 { g.mirrored(g.pool_plane()) } else { None };
+        match pool {
+            Some(m) => g.pool_proj = g.view_proj * m,
+            None => g.pool[1] = 0.0,
+        }
+        (mirror.is_some(), pool.is_some())
     }
 
     /// Hands the vertex lists to `copy` with the vertex that each starts at, and returns where they are.
